@@ -382,6 +382,9 @@ class AuthorizeView(APIView):
                 "`return_url` refusée : seules le domaine du lab et une adresse "
                 "de boucle locale (127.0.0.1) sont acceptées."
             )
+        # La colonne est bornée : au-delà, PostgreSQL lèverait une erreur 500.
+        if len(return_url) > PendingAuthorization._meta.get_field('return_url').max_length:
+            raise ValidationError("`return_url` refusée : adresse trop longue.")
 
         PendingAuthorization.purge_expired()
 
@@ -534,8 +537,8 @@ class TokenView(APIView):
     Rappel de ce que ça donne à l'appelant : le jeton brut du site. Toute app
     qui l'obtient agit sur GitHub (ou ailleurs) au nom de l'utilisateur, avec
     les portées accordées. C'est pourquoi la liste des clients autorisés
-    (`KEYCLOAK_TRUSTED_CLIENTS`) est explicite, app par app, et jamais ouverte
-    à tout le realm.
+    (en base, `TrustedClient.is_trusted` — `KEYCLOAK_TRUSTED_CLIENTS` n'est plus
+    lue) est explicite, app par app, et jamais ouverte à tout le realm.
 
     Réponses :
       200  {access_token, token_type, scope, expires_at}

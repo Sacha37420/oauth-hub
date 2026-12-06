@@ -206,5 +206,8 @@ def fetch_account_label(provider: Provider, access_token: str) -> str:
         payload = response.json()
     except (requests.RequestException, ValueError):
         return ''
+    if not isinstance(payload, dict):
+        # JSON valide mais pas un objet (liste, chaîne…) : pas de libellé.
+        return ''
     value = payload.get(provider.account_label_field or 'login')
     return str(value) if value else ''

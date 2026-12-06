@@ -516,6 +516,14 @@ class RetourTests(HubTestCase):
         self.assertEqual(query(resp['Location'])['connected'], 'forge')
         self.assertEqual(Connection.objects.get().account_label, '')
 
+    def test_profil_qui_n_est_pas_un_objet_ne_fait_pas_echouer_la_connexion(self):
+        state = self.depart()
+        self.fournisseur_ok()
+        self.http_get.return_value = reponse(200, ['pas', 'un', 'objet'])
+        resp = self.retour(state=state, code='c')
+        self.assertEqual(query(resp['Location'])['connected'], 'forge')
+        self.assertEqual(Connection.objects.get().account_label, '')
+
     def test_expiration_annoncee_par_le_site(self):
         state = self.depart()
         self.fournisseur_ok(expires_in=7200)
@@ -573,4 +581,15 @@ class ReturnUrlMalFormeeTests(HubTestCase):
             with self.subTest(url=url):
                 resp = self.get('/api/providers/forge/authorize/', tok, {'return_url': url})
                 self.assertEqual(resp.status_code, 400)
+        self.assertEqual(PendingAuthorization.objects.count(), 0)
+
+    def test_trop_longue_refusee_en_400_au_depart(self):
+        # Adresse du lab valide mais plus longue que la colonne (500) : un
+        # refus, pas une erreur 500 de la base.
+        make_provider()
+        tok = token('alice')
+        url = 'https://lab.example/' + 'a' * 600
+        self.assertTrue(_is_safe_return_url(url))
+        resp = self.get('/api/providers/forge/authorize/', tok, {'return_url': url})
+        self.assertEqual(resp.status_code, 400)
         self.assertEqual(PendingAuthorization.objects.count(), 0)
