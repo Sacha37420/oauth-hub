@@ -79,7 +79,7 @@ et `trusted-clients`, routes explicites), `backend/api/views.py` (`TokenView`, 4
 **Vérifié le :** 2026-12-12 — 182 tests backend OK, 49 tests de l'exécuteur OK, build Angular OK.
 Déployé le 2026-12-12 (`389467d`, PR #6).
 
-## Lot 6 — Lisibilité côté utilisateur (contrat modal-ia v7)   ·   statut : livré
+## Lot 6 — Lisibilité côté utilisateur (contrat modal-ia v7.1)   ·   statut : livré
 **Objectif :** contrat `chantiers/modal-ia/CONTRAT.md` v7, § 9 et § 9.1 : `title` des définitions
 d'apps (I1.4 v7) ; pages « Mes clés », « Mes IA » et accueil qui expliquent le compte, l'ordre, le
 coût, la vraie portée d'un jeton Modal et chaque échec.
@@ -94,11 +94,12 @@ coût, la vraie portée d'un jeton Modal et chaque échec.
 - [x] Une phrase et un geste par `error_code` (exécuteur et routes), code brut en petit ; étapes des jobs lisibles
 - [x] Accueil : entrée « IA du lab (Modal) » vers « Mes clés » et « Mes IA »
 - [x] README (tests, variables, seuil `>=`, `title`) ; libellé du catalogue de `qwen2.5-coder-7b-instruct`
+- [x] v7.1 : 409 `not_ready` d'une activation `ready`/`outdated` en cours de job ⇒ `state: "building"` (jamais `ready`)
 **Tests à passer avant de clore le lot :**
-- [x] `bash chantiers/tests/essai.sh oauth-hub` (dont `TitreV7Tests`)
+- [x] `bash chantiers/tests/essai.sh oauth-hub` (dont `TitreV7Tests`, `NotReadyPendantUnJobV71Tests`)
 - [x] `cd modal && python3 -m unittest discover -s runner/tests -t .` (dont `TitreDeDefinitionTests`)
 - [x] `cd frontend && npm ci && npx ng build`
-**Vérifié le :** 2026-12-12 — non déployé. 187 tests backend OK, 55 tests de l'exécuteur OK, build Angular OK
+**Vérifié le :** 2026-12-12 — non déployé. 189 tests backend OK, 55 tests de l'exécuteur OK, build Angular OK
 (seuls avertissements : budgets SCSS d'`app.scss` et de `providers`, préexistants). Pages non vues en navigateur réel.
 
 ## Mise en service — chantier « failles » (2026-11-01)

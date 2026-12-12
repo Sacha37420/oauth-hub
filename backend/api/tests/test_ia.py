@@ -474,6 +474,30 @@ class TitreV7Tests(IaTestCase):
         self.assertEqual(build['definition']['title'], 'Craft Lab')
 
 
+class NotReadyPendantUnJobV71Tests(IaTestCase):
+    """Contrat v7.1 : job en cours sur une activation ready/outdated ⇒ 409 not_ready, state building."""
+
+    def test_cle_pendant_un_job_rend_building(self):
+        for etat in ('ready', 'outdated'):
+            with self.subTest(etat=etat):
+                act = self.pret()
+                Activation.objects.filter(pk=act.pk).update(state=etat, job_op='build', job_id='f' * 32)
+                self.ex.jobs['f' * 32] = {'op': 'build', 'state': 'running', 'payload': {}}
+                self.ex.hold.add('build')  # le job reste « en cours »
+                for tok, body in ((self.alice_craft, None), (svc('craft-lab-admin'), {'on_behalf_of': 'sub-alice'})):
+                    resp = self.cle(tok, body=body)
+                    self.assertEqual(resp.status_code, 409, resp.content)
+                    self.assertEqual((resp.json()['code'], resp.json()['state']), ('not_ready', 'building'))
+                self.ex.hold.discard('build')
+                Activation.objects.filter(pk=act.pk).update(state='ready', job_op='', job_id='')
+
+    def test_sans_activation_state_null(self):
+        self.depose()
+        self.definit()
+        resp = self.cle(self.alice_craft)
+        self.assertEqual((resp.status_code, resp.json()['state']), (409, None))
+
+
 class CompteDeServiceTests(IaTestCase):
 
     def test_refuse_partout_ailleurs(self):

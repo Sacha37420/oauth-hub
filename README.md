@@ -769,7 +769,7 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 
 ### Tests
 
-Tests backend (187 au 2026-12-12, contrat modal-ia v7 ; tout appel sortant est simulé, l'exécuteur
+Tests backend (189 au 2026-12-12, contrat modal-ia v7.1 ; tout appel sortant est simulé, l'exécuteur
 compris). Le rôle `lab` ne peut pas créer de base de test : depuis la racine du dépôt du lab,
 
 ```bash
