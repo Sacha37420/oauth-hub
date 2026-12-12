@@ -1,0 +1,111 @@
+# oauth-hub-modal — exécuteur Modal d'oauth-hub
+
+Interface I2 du chantier `modal-ia` (contrat v2). **Seul consommateur : le backend d'oauth-hub.**
+Ce fichier décrit le protocole interne exact ; le backend (`backend/api/runner.py`) et l'exécuteur
+(`modal/runner/`) l'appliquent tous les deux.
+
+## Ce que contient ce dossier
+
+| Chemin | Rôle |
+|---|---|
+| `catalogue.json` | **Catalogue fermé** des modèles. Seule source de paramètres d'un déploiement. Copié dans l'image de l'exécuteur et dans celle du backend (`additional_contexts`). |
+| `kinds/{chat,ocr,image}/app.py` | Gabarits Modal. Seul code jamais déployé chez Modal. Paramétrés **uniquement** par des variables `LAB_*` que l'exécuteur calcule depuis le catalogue. |
+| `runner/` | L'exécuteur : serveur HTTP (bibliothèque standard seulement), file de jobs, appels à la CLI `modal` en sous-processus. |
+| `Dockerfile` | Image `oauth-hub-modal` (Python 3.12 + `modal` épinglé). |
+
+## Format du catalogue
+
+```json
+{"version": 1,
+ "models": {"<id>": {"kind": "chat"|"ocr"|"image", "gpu": "L4"|"cpu",
+                     "hf_repo": "org/nom", "revision": "<sha git 40 hex>",
+                     "size_b": 4.0, "license": "…", "label": "…",
+                     "tool_call_parser": "hermes", "max_model_len": 32768}}}
+```
+`id` : `^[a-z0-9][a-z0-9.-]{0,62}$`. `size_b` ≤ 8. `tool_call_parser` obligatoire pour `chat`,
+`max_model_len` obligatoire pour `chat` et `ocr`. Aucun autre champ.
+
+## Définition d'une app (I1.4, reçue du backend)
+
+```json
+{"version": 1, "provider": "modal",
+ "services": [{"name": "chat", "kind": "chat", "model": "<id du catalogue>"}]}
+```
+1 à 3 services, noms `^[a-z][a-z0-9-]{0,30}$` uniques, `kind` = celui du modèle au catalogue.
+L'exécuteur la **revalide** (défense en profondeur) : définition invalide ⇒ job `failed`,
+`error_code: "invalid_definition"`.
+
+## API HTTP (port 8080, réseau interne seulement)
+
+Toute requête porte `X-Runner-Key: <OAUTH_HUB_RUNNER_KEY>` (comparaison à temps constant) ; absente
+ou fausse ⇒ `401 {"code": "unauthorized"}`. Corps ≤ 64 Kio, sinon `413 {"code": "too_large"}`.
+
+### `POST /jobs`
+```json
+{"op": "check"|"build"|"destroy"|"rotate"|"billing",
+ "token": {"token_id": "ak-…", "token_secret": "as-…"},
+ "environment": "lab-<app>",          // build, destroy, rotate ; ignoré pour check et billing
+ "definition": {…},                   // build, destroy
+ "key_id": "wk-…"}                    // build : ancienne clé à supprimer après la nouvelle (facultatif)
+                                      // destroy : clé à supprimer (facultatif) ; rotate : obligatoire
+```
+- `202 {"job_id": "<hex 32>"}`
+- `400 {"code": "invalid", "field": "<champ>"}` (op inconnue, jeton absent ou non-chaîne, environnement
+  hors `^lab-[a-z][a-z0-9-]{0,62}$`, `key_id` hors `^wk-[A-Za-z0-9]+$`, champ inconnu)
+- `429 {"code": "queue_full"}` : déjà 4 jobs en attente (en plus de celui qui tourne).
+
+### `GET /jobs/<job_id>`
+`200 {"job_id", "op", "state": "queued"|"running"|"succeeded"|"failed", "step": str|null,
+"result": {…}|null, "error_code": str|null}` · `404 {"code": "not_found"}`.
+
+### `DELETE /jobs/<job_id>` → `204` (oublie le job et son résultat ; le backend l'appelle dès qu'il a
+enregistré le résultat). Un job terminé est oublié de lui-même 15 min après sa fin.
+
+### `GET /health` → `200 {"ok": true}` (sans clé ; ne dit rien d'autre).
+
+### Résultats (`result`, état `succeeded`)
+| op | result |
+|---|---|
+| `check` | `{}` |
+| `billing` | `{"cost_month_usd": <float>}` (coût mesuré du mois en cours, tout le compte) |
+| `build` | `{"endpoints": {"<service>": "https://…"}, "key_id": "wk-…", "key_secret": "ws-…"}` |
+| `rotate` | `{"key_id": "wk-…", "key_secret": "ws-…"}` |
+| `destroy` | `{}` |
+
+### Codes d'erreur (`error_code`, état `failed`)
+`credential_refused` (Modal refuse le jeton) · `modal_unavailable` (Modal injoignable) ·
+`invalid_definition` · `environment_failed` · `deploy_failed` · `url_missing` ·
+`proxy_token_failed` · `scope_failed` (`proxy-tokens allow` refusé) · `billing_unavailable` ·
+`timeout` · `internal`.
+
+### Étapes (`step`)
+`check`, `billing`, `environment`, `deploy:<service>`, `url:<service>`, `proxy_token`, `scope`,
+`cleanup`, `stop:<service>`.
+
+## Commandes Modal exécutées (vérifiées dans le source de `modal==1.7.0`)
+
+| op | Commandes |
+|---|---|
+| check | `modal token info` (code 0 ⇒ jeton accepté) |
+| billing | `modal billing summary --json` → `metered_cost` |
+| build | `modal environment list --json` ; `modal environment create <env>` si absent ; pour chaque service `modal deploy -e <env> /srv/modal/kinds/<kind>/app.py` ; URL : `python /srv/modal/runner/geturl.py` (`modal.Server.from_name(<service>, "Server", environment_name=<env>).get_url()`) ; `modal workspace proxy-tokens create --name <env> --json` ; `modal workspace proxy-tokens allow <wk> <env>` ; ancienne clé : `modal workspace proxy-tokens delete <wk> -y` |
+| rotate | `create`, `allow`, puis `delete` de l'ancienne |
+| destroy | `modal app stop <service> -e <env> -y` par service ; `proxy-tokens delete <wk> -y` |
+
+## Règles de sûreté (non négociables)
+
+- Le jeton du compte Modal n'existe qu'en mémoire du job ; il est passé à `modal` **uniquement** par
+  l'environnement du sous-processus (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`), jamais en argument,
+  jamais sur disque, jamais au journal. L'environnement du sous-processus est construit de zéro
+  (`PATH`, `HOME` jetable sous `/tmp`, `LANG`, `PYTHONDONTWRITEBYTECODE`, jeton, `LAB_*`) : il
+  n'hérite jamais de `OAUTH_HUB_RUNNER_KEY`.
+- Toute sortie de `modal` est filtrée avant d'être journalisée : `ak-…`, `as-…`, `wk-…`, `ws-…` et
+  les valeurs exactes du jeton deviennent `‹secret›`. Elle n'est **jamais** rendue par l'API.
+- Un job à la fois ; file de 4.
+- Gabarits : `min_containers=0`, `max_containers=1`, `scaledown_window=120`, GPU du catalogue,
+  **jamais** `unauthenticated=True`.
+
+## Essais
+
+`python3 -m unittest discover -s modal/runner/tests -t modal` (bibliothèque standard, faux `modal`
+en tête du `PATH`, aucun appel réel à Modal).

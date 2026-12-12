@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "models": {
+    "qwen3-4b-instruct": {
+      "kind": "chat",
+      "gpu": "L4",
+      "hf_repo": "Qwen/Qwen3-4B-Instruct-2507-FP8",
+      "revision": "8591804019c8b22094c3b5b4454e0edc05dffc98",
+      "size_b": 4.0,
+      "license": "apache-2.0",
+      "label": "Qwen3 4B Instruct (FP8) — conversation et appel d'outils",
+      "tool_call_parser": "hermes",
+      "max_model_len": 32768
+    },
+    "qwen2.5-coder-7b-instruct": {
+      "kind": "chat",
+      "gpu": "L4",
+      "hf_repo": "Qwen/Qwen2.5-Coder-7B-Instruct-AWQ",
+      "revision": "8e8ed243bbe6f9a5aff549a0924562fc719b2b8a",
+      "size_b": 7.6,
+      "license": "apache-2.0",
+      "label": "Qwen2.5 Coder 7B Instruct (AWQ) — code, pour lab-workspace et App Builder",
+      "tool_call_parser": "hermes",
+      "max_model_len": 32768
+    },
+    "deepseek-ocr": {
+      "kind": "ocr",
+      "gpu": "L4",
+      "hf_repo": "deepseek-ai/DeepSeek-OCR",
+      "revision": "9f30c71f441d010e5429c532364a86705536c53a",
+      "size_b": 3.3,
+      "license": "mit",
+      "label": "DeepSeek-OCR 3B — document (PDF, PNG, JPEG) vers Markdown",
+      "max_model_len": 8192
+    },
+    "sdxl-turbo": {
+      "kind": "image",
+      "gpu": "L4",
+      "hf_repo": "stabilityai/sdxl-turbo",
+      "revision": "71153311d3dbb46851df1931d3ca6e939de83304",
+      "size_b": 3.5,
+      "license": "sai-nc-community",
+      "label": "SDXL Turbo — image en 1 à 4 étapes (icônes, vignettes)"
+    }
+  }
+}

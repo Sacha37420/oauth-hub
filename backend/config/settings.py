@@ -67,6 +67,10 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
+        # Refuse le compte de service d'une app à IA et le frontend d'une app à
+        # IA non listée dans « Apps autorisées » : eux n'ouvrent que les deux
+        # routes d'IA qui les déclarent (api/views_ai.py).
+        'api.permissions.LabUserOnly',
     ],
 }
 
@@ -110,6 +114,37 @@ OAUTH_HUB_ENCRYPTION_KEY = config('OAUTH_HUB_ENCRYPTION_KEY', default='')
 # cloisonnement d'accès à l'app : tout membre du lab connecte ses comptes, seuls
 # ces groupes-là touchent aux identifiants partagés.
 OAUTH_HUB_ADMIN_GROUPS = config('OAUTH_HUB_ADMIN_GROUPS', default='developers')
+
+# ── IA par fournisseur « clés fixes » (chantier modal-ia, I1, I2) ─────────────
+# Apps du lab qui déclarent une IA : `<service_client>:<app>:<frontend_client>`,
+# séparés par des virgules. Le `service_client` (compte de service `<app>-admin`)
+# est accepté sans email ni groupes, mais n'ouvre QUE l'enregistrement de la
+# définition de son app (I1.4) et la remise de la clé de son app au nom d'un
+# utilisateur qui l'a activée (I1.5). Le `frontend_client` permet à un
+# utilisateur de cette app d'obtenir SA clé pour cette app, et rien d'autre.
+OAUTH_HUB_AI_APPS = {}
+for _triple in config('OAUTH_HUB_AI_APPS', default='').split(','):
+    _parts = [p.strip() for p in _triple.split(':')]
+    if len(_parts) == 3 and all(_parts):
+        OAUTH_HUB_AI_APPS[_parts[0]] = {'app': _parts[1], 'frontend_client': _parts[2]}
+
+# Clé partagée avec l'exécuteur `oauth-hub-modal` (en-tête X-Runner-Key).
+OAUTH_HUB_RUNNER_KEY = config('OAUTH_HUB_RUNNER_KEY', default='')
+# Exécuteurs internes, indexés par `Provider.runner` : aucune branche sur le
+# slug d'un fournisseur, c'est la donnée en base qui choisit l'exécuteur.
+OAUTH_HUB_RUNNERS = {
+    'modal': {
+        'url': config('OAUTH_HUB_MODAL_RUNNER_URL', default='http://oauth-hub-modal:8080'),
+        # Copié dans l'image du backend (docker-compose.yml, additional_contexts).
+        'catalogue': config('OAUTH_HUB_MODAL_CATALOGUE', default='/srv/modal/catalogue.json'),
+        # Au-delà, plus aucune clé n'est remise (409 budget_reached, D3-c).
+        'cap_usd': config('OAUTH_HUB_MODAL_CAP_USD', default=28.0, cast=float),
+        # Crédit gratuit du mois (plan Starter), pour l'affichage « x $ / 30 $ ».
+        'credit_usd': config('OAUTH_HUB_MODAL_CREDIT_USD', default=30.0, cast=float),
+    },
+}
+# Consommation relue au plus une fois par heure (D3-c).
+OAUTH_HUB_BILLING_MAX_AGE_S = 3600
 
 # URLs publiques — servent à construire l'URI de rappel enregistrée côté site et
 # le lien de connexion renvoyé aux apps tierces. Dérivées de DOMAIN, jamais

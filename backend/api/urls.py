@@ -13,6 +13,17 @@ from .views import (
     TrustedClientViewSet,
 )
 
+from .views_ai import (
+    ActivateView,
+    AiListView,
+    AppDefinitionView,
+    CredentialView,
+    JobView,
+    KeysView,
+    KeyView,
+    RotateView,
+)
+
 router = SimpleRouter()
 router.register('providers', ProviderViewSet, basename='provider')
 router.register('trusted-clients', TrustedClientViewSet, basename='trusted-client')
@@ -34,6 +45,18 @@ urlpatterns = [
     # Apps tierces
     path('providers/<slug:slug>/token/', TokenView.as_view()),
     path('providers/<slug:slug>/status/', ProviderStatusView.as_view()),
+
+    # IA par fournisseur « clés fixes » (chantier modal-ia, I1.3-I1.5). Chemins exacts du
+    # contrat, sans barre finale après activate/rotate/job/key : lab-admin et les apps les
+    # appellent tels quels, et une redirection 301 repartirait sans jeton.
+    path('keys/', KeysView.as_view()),
+    path('keys/<slug:slug>/credential/', CredentialView.as_view()),
+    path('ai/', AiListView.as_view()),
+    path('ai/apps/<str:app>/', AppDefinitionView.as_view()),
+    path('ai/<str:app>/activate', ActivateView.as_view()),
+    path('ai/<str:app>/rotate', RotateView.as_view()),
+    path('ai/<str:app>/job', JobView.as_view()),
+    path('ai/<str:app>/key', KeyView.as_view()),
 
     *router.urls,
 ]

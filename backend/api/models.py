@@ -33,15 +33,42 @@ class Provider(models.Model):
         help_text="Identifiant court utilisé dans les URLs : 'github', 'gitlab'…",
     )
     display_name = models.CharField(max_length=120)
+    # Deux familles de fournisseurs, sans aucune branche sur le slug : le code
+    # ne lit que `kind`, `runner` et `auth_scheme` (chantier modal-ia, I1.1).
+    #   oauth2       un site OAuth2 (GitHub…) : aller-retour, jeton amont.
+    #   static_keys  des clés fixes déposées par chaque utilisateur (Modal…),
+    #                exploitées par un exécuteur interne (`runner`).
+    KIND_OAUTH2 = 'oauth2'
+    KIND_STATIC_KEYS = 'static_keys'
+    KIND_CHOICES = [(KIND_OAUTH2, 'OAuth2'), (KIND_STATIC_KEYS, 'Clés fixes par utilisateur')]
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, default=KIND_OAUTH2)
+    credential_fields = models.JSONField(
+        default=list, blank=True,
+        help_text="static_keys : noms des champs que l'utilisateur dépose (ex. token_id, token_secret).",
+    )
+    auth_scheme = models.CharField(
+        max_length=40, blank=True,
+        help_text="static_keys : comment une app présente la clé remise (ex. modal-proxy).",
+    )
+    endpoint_host_suffixes = models.JSONField(
+        default=list, blank=True,
+        help_text="static_keys : suffixes d'hôte admis pour un point d'accès (ex. .modal.run).",
+    )
+    runner = models.CharField(
+        max_length=40, blank=True,
+        help_text="static_keys : nom de l'exécuteur interne (vide = aucun).",
+    )
+    # Facultatifs pour un fournisseur static_keys ; exigés pour oauth2 par le
+    # sérialiseur (ProviderSerializer.validate).
     authorization_url = models.URLField(
-        max_length=500,
+        max_length=500, blank=True,
         help_text="Ex. https://github.com/login/oauth/authorize",
     )
     token_url = models.URLField(
-        max_length=500,
+        max_length=500, blank=True,
         help_text="Ex. https://github.com/login/oauth/access_token",
     )
-    client_id = models.CharField(max_length=255)
+    client_id = models.CharField(max_length=255, blank=True)
     # Chiffré au repos — cf. api/crypto.py. Le nom de colonne dit explicitement
     # « encrypted » pour qu'un coup d'œil au schéma SQL ne laisse aucun doute.
     client_secret_encrypted = models.TextField(blank=True, default='')
@@ -108,6 +135,8 @@ class Provider(models.Model):
         le client_id, puis revenir coller le secret. Il ne doit simplement pas
         apparaître comme connectable aux utilisateurs.
         """
+        if self.kind != self.KIND_OAUTH2:
+            return False
         return bool(self.client_id and self.has_client_secret and self.enabled)
 
     def scopes_as_param(self, scopes: str = '') -> str:
@@ -324,3 +353,142 @@ class TrustedClient(models.Model):
         if azp in cls.RESERVED_CLIENT_IDS:
             return False
         return cls.objects.filter(pk=azp, enabled=True).exists()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Fournisseurs « clés fixes » (chantier modal-ia, I1.1)
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Le jeton du COMPTE de l'utilisateur chez le fournisseur (UserCredential) ne
+# quitte jamais oauth-hub, sauf vers son exécuteur interne (I2), en mémoire.
+# Ce qu'une app reçoit (I1.5) est une clé d'accès restreinte, propre à un
+# couple (utilisateur, app) : Activation.key_id / key_secret.
+
+class UserCredential(models.Model):
+    """Les clés fixes d'un utilisateur pour un fournisseur `static_keys`.
+
+    `secret_encrypted` porte **tous** les champs (`credential_fields`) en un seul
+    bloc JSON chiffré : une colonne lisible par champ dirait au moins lesquels
+    sont remplis. Rattaché au `sub` Keycloak (immuable), pas à l'email.
+    """
+
+    provider = models.ForeignKey(Provider, on_delete=models.CASCADE, related_name='credentials')
+    owner_sub = models.CharField(max_length=255)
+    owner_uid = models.CharField(max_length=255, blank=True)
+    owner_email = models.EmailField(max_length=255, blank=True)
+    label = models.CharField(max_length=120, blank=True)
+    secret_encrypted = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    cost_month_usd = models.FloatField(null=True, blank=True)
+    cost_at = models.DateTimeField(null=True, blank=True)
+    # Relevé de consommation en cours chez l'exécuteur (au plus un à la fois).
+    billing_job_id = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        db_table = 'user_credentials'
+        constraints = [
+            models.UniqueConstraint(fields=['provider', 'owner_sub'], name='uniq_credential_per_user'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.owner_uid or self.owner_sub} → {self.provider_id}'
+
+    @property
+    def secret(self) -> dict:
+        import json
+        return json.loads(crypto.decrypt(self.secret_encrypted) or '{}')
+
+    @secret.setter
+    def secret(self, value: dict) -> None:
+        import json
+        self.secret_encrypted = crypto.encrypt(json.dumps(value, separators=(',', ':')))
+
+
+class AppDefinition(models.Model):
+    """Ce qu'une app du lab demande (son `lab-ai.json`, I1.4), validé contre le catalogue."""
+
+    app = models.CharField(max_length=63)
+    provider = models.ForeignKey(Provider, on_delete=models.CASCADE, related_name='app_definitions')
+    service_client = models.CharField(max_length=255)
+    frontend_client = models.CharField(max_length=255)
+    definition = models.JSONField()
+    sha256 = models.CharField(max_length=64)
+    registered_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'app_definitions'
+        ordering = ['app']
+        constraints = [
+            models.UniqueConstraint(fields=['app', 'provider'], name='uniq_definition_per_app'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.app} ({self.provider_id})'
+
+
+class Activation(models.Model):
+    """L'IA d'une app activée par un utilisateur, dans SON compte (D1, D2).
+
+    L'existence de la ligne est le consentement de l'utilisateur : c'est elle qui
+    permet au compte de service de l'app d'obtenir la clé en son nom (I1.5).
+    Désactiver la supprime.
+    """
+
+    BUILDING, READY, ERROR, OUTDATED, STOPPING = 'building', 'ready', 'error', 'outdated', 'stopping'
+    STATES = [(s, s) for s in (BUILDING, READY, ERROR, OUTDATED, STOPPING)]
+
+    provider = models.ForeignKey(Provider, on_delete=models.CASCADE, related_name='activations')
+    app = models.CharField(max_length=63)
+    owner_sub = models.CharField(max_length=255)
+    owner_uid = models.CharField(max_length=255, blank=True)
+    owner_email = models.EmailField(max_length=255, blank=True)
+    state = models.CharField(max_length=10, choices=STATES)
+    definition_sha256 = models.CharField(max_length=64, blank=True)
+    environment = models.CharField(max_length=80)
+    endpoints = models.JSONField(default=dict, blank=True)
+    key_id = models.CharField(max_length=200, blank=True)
+    key_secret_encrypted = models.TextField(blank=True, default='')
+    error_code = models.CharField(max_length=40, null=True, blank=True)
+    job_id = models.CharField(max_length=64, null=True, blank=True)
+    # Ce que fait le job en cours (`build`, `destroy`) — pour savoir quoi faire
+    # de son résultat. Un `rotate` est synchrone et n'y passe pas.
+    job_op = models.CharField(max_length=10, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ai_activations'
+        ordering = ['app']
+        constraints = [
+            models.UniqueConstraint(fields=['provider', 'app', 'owner_sub'], name='uniq_activation'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.app} pour {self.owner_uid or self.owner_sub} ({self.state})'
+
+    @property
+    def key_secret(self) -> str:
+        return crypto.decrypt(self.key_secret_encrypted)
+
+    @key_secret.setter
+    def key_secret(self, value: str) -> None:
+        self.key_secret_encrypted = crypto.encrypt(value or '')
+
+
+class KeyHandoff(models.Model):
+    """Journal : chaque remise de clé et chaque opération sur le compte d'un utilisateur."""
+
+    KINDS = [(k, k) for k in ('key', 'credential_put', 'build', 'destroy', 'rotate')]
+
+    at = models.DateTimeField(auto_now_add=True)
+    provider = models.CharField(max_length=64)
+    app = models.CharField(max_length=63, blank=True)
+    owner_uid = models.CharField(max_length=255, blank=True)
+    azp = models.CharField(max_length=255, blank=True)
+    kind = models.CharField(max_length=20, choices=KINDS)
+    ok = models.BooleanField()
+    code = models.CharField(max_length=40, blank=True)
+
+    class Meta:
+        db_table = 'key_handoffs'
+        ordering = ['-at']

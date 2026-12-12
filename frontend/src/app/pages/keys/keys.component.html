@@ -1,0 +1,156 @@
+<main class="page-ia">
+
+  <header class="intro">
+    <h2>Mes clés</h2>
+    <p>
+      Le jeton de <strong>votre</strong> compte chez le fournisseur d'IA. Le lab
+      s'en sert pour créer, dans ce compte, l'environnement de chaque application
+      que vous activez depuis « Mes IA ». Il est vérifié chez le fournisseur,
+      chiffré, et n'est jamais réaffiché.
+    </p>
+  </header>
+
+  @if (notice()) {
+    <div class="banner banner-ok" role="status">
+      {{ notice() }}
+      <button type="button" class="banner-close" (click)="notice.set(null)" aria-label="Fermer">×</button>
+    </div>
+  }
+  @if (error()) {
+    <div class="banner banner-error" role="alert">
+      {{ error() }}
+      <button type="button" class="banner-close" (click)="error.set(null)" aria-label="Fermer">×</button>
+    </div>
+  }
+
+  @if (loading() && providers().length === 0) {
+    <p class="loading">Chargement…</p>
+  } @else {
+
+    @for (p of providers(); track p.provider) {
+      <section class="card">
+        <div class="card-head">
+          <div class="title-block">
+            <h3>{{ p.display_name }}</h3>
+          </div>
+          <div class="status-block">
+            @if (p.credential.configured) {
+              <span class="badge badge-ok">Configuré</span>
+            } @else {
+              <span class="badge badge-off">Non configuré</span>
+            }
+          </div>
+        </div>
+
+        @if (p.credential.configured) {
+          <p class="meta">
+            @if (p.credential.label) { « {{ p.credential.label }} » — }
+            enregistré le {{ p.credential.updated_at | date:'dd/MM/yyyy HH:mm' }}
+          </p>
+        }
+
+        <!-- Consommation du mois -->
+        <div class="usage">
+          <div class="usage-line">
+            <span>Consommation du mois</span>
+            @if (p.cost_month_usd !== null) {
+              <strong>{{ p.cost_month_usd | number:'1.2-2' }} $ / {{ p.credit_usd }} $</strong>
+            } @else {
+              <strong>inconnue / {{ p.credit_usd }} $</strong>
+            }
+          </div>
+          <div class="bar" role="img"
+               [attr.aria-label]="p.cost_month_usd !== null
+                 ? 'Consommé : ' + (p.cost_month_usd | number:'1.2-2') + ' $ sur ' + p.credit_usd + ' $'
+                 : 'Consommation inconnue'">
+            <div class="bar-fill" [class.over]="overCap(p)" [style.width.%]="usedPct(p)"></div>
+            <div class="bar-cap" [style.left.%]="capPct(p)" [title]="'Seuil du lab : ' + p.cap_usd + ' $'"></div>
+          </div>
+          <p class="meta">
+            Seuil du lab : {{ p.cap_usd }} $ (repère sur la barre).
+            @if (p.cost_at) { Relevé le {{ p.cost_at | date:'dd/MM/yyyy HH:mm' }}. }
+          </p>
+          @if (overCap(p)) {
+            <div class="banner banner-warn" role="status">
+              Seuil de {{ p.cap_usd }} $ atteint : le lab ne remet plus de clé à vos
+              applications jusqu'au mois prochain.
+            </div>
+          }
+        </div>
+
+        @if (p.credit_usd !== null) {
+          <div class="reminder">
+            <p>
+              <strong>À faire une fois :</strong> dans le tableau de bord {{ p.display_name }}
+              (Settings → Usage/Billing), réglez la <strong>limite de dépense à 0 $</strong> :
+              {{ p.display_name }} arrête alors tout ce qui dépasserait les {{ p.credit_usd }} $ de crédit
+              gratuit. Au-delà de {{ p.cap_usd }} $, le lab ne remet plus de clé.
+            </p>
+            <p>
+              Créer un jeton : <a href="https://modal.com/settings/tokens" target="_blank"
+              rel="noopener noreferrer">modal.com/settings/tokens</a> — un jeton de
+              <strong>compte</strong> (identifiant <code>ak-…</code>, secret <code>as-…</code>).
+            </p>
+          </div>
+        }
+
+        @if (cardError()[p.provider]; as msg) {
+          <div class="banner banner-error" role="alert">
+            {{ msg }}
+            <button type="button" class="banner-close"
+                    (click)="cardError.set({})" aria-label="Fermer">×</button>
+          </div>
+        }
+
+        <form class="form" (ngSubmit)="save(p)" autocomplete="off">
+          @for (f of p.credential_fields; track f) {
+            <div class="field">
+              <label [for]="'k-' + p.provider + '-' + f">{{ fieldLabel(f) }}</label>
+              <input [id]="'k-' + p.provider + '-' + f" [name]="f" type="password"
+                     autocomplete="off" spellcheck="false"
+                     [(ngModel)]="drafts[p.provider][f]"
+                     [disabled]="saving() === p.provider" />
+              @if (fieldError()[p.provider]?.[f]; as fmsg) {
+                <span class="field-error">{{ fmsg }}</span>
+              }
+            </div>
+          }
+
+          <div class="field">
+            <label [for]="'k-' + p.provider + '-label'">Libellé (facultatif)</label>
+            <input [id]="'k-' + p.provider + '-label'" name="label" type="text"
+                   autocomplete="off" placeholder="ex. compte perso"
+                   [(ngModel)]="drafts[p.provider]['label']"
+                   [disabled]="saving() === p.provider" />
+            @if (fieldError()[p.provider]?.['label']; as lmsg) {
+              <span class="field-error">{{ lmsg }}</span>
+            }
+          </div>
+
+          @if (saving() === p.provider) {
+            <p class="waiting" role="status">
+              Vérification du jeton auprès de {{ p.display_name }}… (jusqu'à 40 secondes)
+            </p>
+          }
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary"
+                    [disabled]="saving() !== '' || !canSave(p)">
+              @if (saving() === p.provider) { Vérification… }
+              @else if (p.credential.configured) { Remplacer le jeton }
+              @else { Enregistrer le jeton }
+            </button>
+            @if (p.credential.configured) {
+              <button type="button" class="btn btn-ghost btn-danger"
+                      [disabled]="saving() !== ''" (click)="remove(p)">Retirer</button>
+            }
+          </div>
+        </form>
+      </section>
+    } @empty {
+      <section class="card">
+        <p class="muted">Aucun fournisseur à clés n'est proposé par le lab pour l'instant.</p>
+      </section>
+    }
+  }
+</main>

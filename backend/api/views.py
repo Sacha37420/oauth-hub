@@ -26,7 +26,7 @@ from rest_framework.views import APIView
 
 from . import oauth
 from .models import Connection, PendingAuthorization, Provider, TrustedClient
-from .permissions import IsVaultAdminOrReadOnly, WritableFromHubOnly
+from .permissions import IsVaultAdminOrReadOnly, LabUserOnly, WritableFromHubOnly
 from .serializers import (
     ConnectionSerializer, ProviderSerializer, TrustedClientSerializer,
 )
@@ -152,8 +152,10 @@ def _is_safe_return_url(url: str) -> bool:
 
 
 def _get_provider(slug: str, *, require_configured: bool = False) -> Provider:
+    # Routes OAuth2 seulement : un fournisseur « clés fixes » n'a ni aller-retour
+    # ni jeton amont à remettre (ses routes sont dans views_ai.py).
     try:
-        provider = Provider.objects.get(pk=slug)
+        provider = Provider.objects.get(pk=slug, kind=Provider.KIND_OAUTH2)
     except Provider.DoesNotExist:
         raise NotFound(f"Aucun site OAuth enregistré sous le nom '{slug}'.")
     if require_configured and not provider.is_configured:
@@ -204,7 +206,7 @@ class ProviderViewSet(viewsets.ModelViewSet):
     # elle, une app tierce autorisée pouvait, avec le jeton d'un dev qui
     # l'utilise, réécrire `token_url` — et recevoir au prochain échange le
     # `client_secret` du lab et le jeton de renouvellement de l'utilisateur.
-    permission_classes = [IsAuthenticated, IsVaultAdminOrReadOnly, WritableFromHubOnly]
+    permission_classes = [IsAuthenticated, LabUserOnly, IsVaultAdminOrReadOnly, WritableFromHubOnly]
     lookup_field = 'slug'
 
     def get_serializer_context(self):
@@ -267,7 +269,7 @@ class TrustedClientViewSet(viewsets.ModelViewSet):
     # méthode sûre sans regarder l'identité (cf. sa docstring). WritableFromHubOnly
     # ajoute la seule restriction propre à cette liste : on l'édite depuis
     # l'interface d'oauth-hub, pas au travers d'une app tierce autorisée.
-    permission_classes = [IsAuthenticated, IsVaultAdminOrReadOnly, WritableFromHubOnly]
+    permission_classes = [IsAuthenticated, LabUserOnly, IsVaultAdminOrReadOnly, WritableFromHubOnly]
     lookup_field = 'client_id'
     lookup_value_regex = '[^/]+'
 

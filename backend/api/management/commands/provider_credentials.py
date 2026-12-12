@@ -112,7 +112,7 @@ class Command(BaseCommand):
             self._set(slug, options['client_id'])
 
     def _status(self, slug: str) -> None:
-        provider = Provider.objects.filter(pk=slug).first()
+        provider = Provider.objects.filter(pk=slug, kind=Provider.KIND_OAUTH2).first()
         state = self._report(slug, provider)
         if not state['exists']:
             self._say(f"Aucune fiche « {slug} » dans oauth-hub.")
@@ -132,7 +132,7 @@ class Command(BaseCommand):
         if not client_id:
             self._usage('--client-id vide')
 
-        provider = Provider.objects.filter(pk=slug).first()
+        provider = Provider.objects.filter(pk=slug, kind=Provider.KIND_OAUTH2).first()
         if provider is None:
             self._report(slug, None)
             self._say(f"Aucune fiche « {slug} » dans oauth-hub : rien n'est enregistré.")

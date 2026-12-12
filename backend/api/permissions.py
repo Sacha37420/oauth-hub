@@ -72,3 +72,26 @@ class WritableFromHubOnly(BasePermission):
         if request.method in SAFE_METHODS:
             return True
         return getattr(request.user, 'client_id', '') == settings.KEYCLOAK_CLIENT_ID
+
+
+class LabUserOnly(BasePermission):
+    """Un utilisateur arrivé par un client de la liste `TrustedClient`.
+
+    Posée par défaut sur toute vue (REST_FRAMEWORK), et explicitement sur les
+    vues qui redéfinissent `permission_classes`. Elle refuse les deux identités
+    élargies par le chantier modal-ia (I1.2), qui n'ouvrent chacune que les
+    routes d'IA qui les déclarent :
+      • le compte de service d'une app (`OAUTH_HUB_AI_APPS`) ;
+      • un utilisateur dont le jeton vient du frontend d'une app à IA qui n'est
+        pas, par ailleurs, dans « Apps autorisées ».
+    """
+
+    message = "Ce client n'a accès qu'à la clé d'IA de son application."
+
+    def has_permission(self, request, view) -> bool:
+        user = request.user
+        return bool(
+            user and getattr(user, 'is_authenticated', False)
+            and not getattr(user, 'is_service_account', False)
+            and getattr(user, 'is_trusted_client', False)
+        )
