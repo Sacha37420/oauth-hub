@@ -2,13 +2,24 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
+import { RouterLink } from '@angular/router';
+
 import { ApiService, HubError, KeyProvider } from '../../core/api.service';
+import { errorMessage, MODAL_LINKS } from '../ia-textes';
 
 /** Libellés lisibles des champs connus ; un champ inconnu s'affiche sous son nom. */
 const FIELD_LABELS: Record<string, string> = {
-  token_id: 'Identifiant du jeton (token_id, « ak-… »)',
-  token_secret: 'Secret du jeton (token_secret, « as-… »)',
+  token_id: 'Token ID (commence par « ak- »)',
+  token_secret: 'Token Secret (commence par « as- »)',
 };
+
+/**
+ * Un identifiant se lit en clair pour vérifier la copie ; tout autre champ (secret) est masqué.
+ * Règle sur le nom du champ, pas sur le fournisseur.
+ */
+function isVisibleField(field: string): boolean {
+  return field.endsWith('_id');
+}
 
 /**
  * Page « Mes clés » — jetons des fournisseurs à clés fixes (Modal).
@@ -19,12 +30,14 @@ const FIELD_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-keys',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, FormsModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink],
   templateUrl: './keys.component.html',
   styleUrls: ['../ia-commun.scss', './keys.component.scss'],
 })
 export class KeysComponent implements OnInit {
   private api = inject(ApiService);
+
+  readonly links = MODAL_LINKS;
 
   providers = signal<KeyProvider[]>([]);
   loading = signal(true);
@@ -76,6 +89,15 @@ export class KeysComponent implements OnInit {
     return FIELD_LABELS[field] ?? field;
   }
 
+  fieldType(field: string): 'text' | 'password' {
+    return isVisibleField(field) ? 'text' : 'password';
+  }
+
+  /** Le pas-à-pas Modal s'affiche pour un fournisseur de slug `modal` (les liens sont les siens). */
+  hasModalGuide(p: KeyProvider): boolean {
+    return p.provider === 'modal';
+  }
+
   canSave(p: KeyProvider): boolean {
     const d = this.drafts[p.provider];
     return !!d && p.credential_fields.every(f => (d[f] ?? '').trim() !== '');
@@ -98,7 +120,9 @@ export class KeysComponent implements OnInit {
       next: () => {
         this.saving.set('');
         this.drafts[p.provider] = this.emptyDraft(p);
-        this.notice.set(`Jeton ${p.display_name} enregistré et vérifié.`);
+        this.notice.set(
+          `Jeton ${p.display_name} enregistré et vérifié. Étape suivante : activez l'IA de vos `
+          + 'applications dans « Mes IA ».');
         this.reload();
       },
       error: (err) => {
@@ -111,8 +135,14 @@ export class KeysComponent implements OnInit {
             ...m,
             [p.provider]: { [body.field as string]: body.detail ?? 'Valeur refusée.' },
           }));
-        } else if (err.status === 400 && body.code === 'credential_refused') {
-          this.setCardError(p.provider, `${p.display_name} refuse ce jeton.`);
+        } else if (body.code === 'credential_refused') {
+          this.setCardError(p.provider,
+            `${p.display_name} refuse ce jeton : vérifiez que les deux champs sont recopiés en entier `
+            + "(le Token Secret ne s'affiche qu'une fois chez Modal : sinon, créez-en un nouveau). "
+            + "Rien n'a été enregistré.");
+        } else if (body.code && body.code !== 'invalid') {
+          const m = errorMessage(body.code);
+          this.setCardError(p.provider, `${m.text} ${m.action}`);
         } else {
           this.setCardError(p.provider, this.message(err));
         }

@@ -429,6 +429,75 @@ class DefinitionTests(IaTestCase):
         self.assertFalse(AppDefinition.objects.exists())
 
 
+class TitreV7Tests(IaTestCase):
+    """Contrat I1.4 v7 : `title` facultatif (1 à 60 caractères, sans < ni >)."""
+
+    def test_titre_accepte_conserve_et_rendu(self):
+        resp = self.definit(body={**DEF_CRAFT, 'title': '  Craft Lab  '})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(AppDefinition.objects.get().definition['title'], 'Craft Lab')
+        ligne = self.get('/api/ai/', self.alice).json()[0]
+        self.assertEqual((ligne['app'], ligne['title']), ('craft-lab', 'Craft Lab'))
+        self.assertEqual(self.definit(body={**DEF_CRAFT, 'title': 'x' * 60}).status_code, 200)
+
+    def test_absent_comportement_v6_repli_sur_app(self):
+        self.assertEqual(self.definit().status_code, 200)
+        self.assertNotIn('title', AppDefinition.objects.get().definition)
+        ligne = self.get('/api/ai/', self.alice).json()[0]
+        self.assertEqual(ligne['title'], 'craft-lab')
+
+    def test_titres_refuses(self):
+        for bad in ('', '   ', 'x' * 61, '<b>Craft</b>', 'a > b', 'deux\nlignes', 42, None, ['x']):
+            with self.subTest(title=bad):
+                resp = self.definit(body={**DEF_CRAFT, 'title': bad})
+                self.assertEqual(resp.status_code, 400, resp.content)
+                self.assertEqual((resp.json()['code'], resp.json()['field']), ('invalid', 'title'))
+        self.assertFalse(AppDefinition.objects.exists())
+
+    def test_titre_hors_empreinte_aucune_activation_perimee(self):
+        """Ajouter ou changer le titre ne rend pas `outdated` : rien à redéployer pour un libellé."""
+        sha_v6 = self.definit().json()['sha256']
+        self.pret()
+        resp = self.definit(body={**DEF_CRAFT, 'title': 'Craft Lab'}).json()
+        self.assertEqual((resp['sha256'], resp['changed']), (sha_v6, False))
+        resp = self.definit(body={**DEF_CRAFT, 'title': 'Craft Lab 2'}).json()
+        self.assertEqual((resp['sha256'], resp['changed']), (sha_v6, False))
+        self.assertEqual(Activation.objects.get().state, 'ready')
+        ligne = self.get('/api/ai/', self.alice).json()[0]
+        self.assertEqual(ligne['title'], 'Craft Lab 2')  # le titre, lui, est bien mis à jour
+        self.assertFalse(ligne['activation']['outdated'])
+
+    def test_titre_transmis_a_l_executeur(self):
+        self.definit(body={**DEF_CRAFT, 'title': 'Craft Lab'})
+        self.pret()
+        build = [p for p in self.ex.posts if p['op'] == 'build'][-1]
+        self.assertEqual(build['definition']['title'], 'Craft Lab')
+
+
+class NotReadyPendantUnJobV71Tests(IaTestCase):
+    """Contrat v7.1 : job en cours sur une activation ready/outdated ⇒ 409 not_ready, state building."""
+
+    def test_cle_pendant_un_job_rend_building(self):
+        for etat in ('ready', 'outdated'):
+            with self.subTest(etat=etat):
+                act = self.pret()
+                Activation.objects.filter(pk=act.pk).update(state=etat, job_op='build', job_id='f' * 32)
+                self.ex.jobs['f' * 32] = {'op': 'build', 'state': 'running', 'payload': {}}
+                self.ex.hold.add('build')  # le job reste « en cours »
+                for tok, body in ((self.alice_craft, None), (svc('craft-lab-admin'), {'on_behalf_of': 'sub-alice'})):
+                    resp = self.cle(tok, body=body)
+                    self.assertEqual(resp.status_code, 409, resp.content)
+                    self.assertEqual((resp.json()['code'], resp.json()['state']), ('not_ready', 'building'))
+                self.ex.hold.discard('build')
+                Activation.objects.filter(pk=act.pk).update(state='ready', job_op='', job_id='')
+
+    def test_sans_activation_state_null(self):
+        self.depose()
+        self.definit()
+        resp = self.cle(self.alice_craft)
+        self.assertEqual((resp.status_code, resp.json()['state']), (409, None))
+
+
 class CompteDeServiceTests(IaTestCase):
 
     def test_refuse_partout_ailleurs(self):
@@ -482,7 +551,7 @@ class ActivationTests(IaTestCase):
         self.depose()
         self.definit()
         self.assertEqual(self.get('/api/ai/', self.alice).json(), [{
-            'app': 'craft-lab', 'provider': 'modal',
+            'app': 'craft-lab', 'title': 'craft-lab', 'provider': 'modal',  # title : v7, repli app
             'services': [{'name': 'chat', 'kind': 'chat', 'model': 'petit-chat', 'gpu': 'L4'},
                          {'name': 'image', 'kind': 'image', 'model': 'dessin', 'gpu': 'cpu'}],
             'activation': None}])

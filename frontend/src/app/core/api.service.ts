@@ -112,6 +112,8 @@ export interface AiActivation {
 /** Une ligne de `GET /api/ai/`. */
 export interface AiApp {
   app: string;
+  /** Nom lisible déclaré par l'app (`lab-ai.json`, contrat I1.4 v7) ; repli : `app`. */
+  title: string;
   provider: string;
   services: AiService[];
   activation: AiActivation | null;

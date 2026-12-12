@@ -12,6 +12,9 @@ SERVICE_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 HF_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
 REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 PARSER_RE = re.compile(r"^[a-z0-9_]{1,40}$")
+# `title` d'une définition (contrat I1.4 v7) : nom lisible, jamais utilisé pour déployer.
+TITLE_MAX = 60
+TITLE_FORBIDDEN = re.compile(r"[<>\x00-\x1f\x7f]")
 
 KINDS = ("chat", "ocr", "image")
 GPUS = ("L4", "cpu")
@@ -92,9 +95,19 @@ def load_catalogue(path):
 
 
 def validate_definition(definition, catalogue):
-    """Revalide une définition d'app. Rend la liste des services [{"name","kind","model"}]."""
-    if not isinstance(definition, dict) or set(definition) != {"version", "provider", "services"}:
+    """Revalide une définition d'app. Rend la liste des services [{"name","kind","model"}].
+
+    `title` (facultatif, I1.4 v7) est vérifié puis ignoré : il ne paramètre aucun déploiement.
+    """
+    if not isinstance(definition, dict):
         raise InvalidDefinition("clés de la définition")
+    keys = set(definition)
+    if keys != {"version", "provider", "services"} and keys != {"version", "provider", "services", "title"}:
+        raise InvalidDefinition("clés de la définition")
+    if "title" in definition:
+        t = definition["title"]
+        if not isinstance(t, str) or not t.strip() or len(t.strip()) > TITLE_MAX or TITLE_FORBIDDEN.search(t):
+            raise InvalidDefinition("title")
     if definition["version"] != 1 or isinstance(definition["version"], bool):
         raise InvalidDefinition("version")
     if definition["provider"] != "modal":

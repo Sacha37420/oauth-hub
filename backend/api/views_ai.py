@@ -218,6 +218,17 @@ def _user_has_pending_job(sub: str) -> bool:
     return False
 
 
+def _not_ready_state(act: Activation | None) -> str | None:
+    """`state` d'un 409 `not_ready` (contrat v7.1). Une activation `ready`/`outdated` qui ne peut
+    pas servir est en transition (job en cours : mise à jour, rotation…) : on rend `building`,
+    jamais `ready`, que les apps liraient comme « pas activée »."""
+    if act is None:
+        return None
+    if act.state in (Activation.READY, Activation.OUTDATED):
+        return Activation.BUILDING
+    return act.state
+
+
 def _activation_payload(act: Activation | None, definition: AppDefinition) -> dict | None:
     if act is None:
         return None
@@ -353,6 +364,8 @@ class AiListView(APIView):
                 provider=provider, app=definition.app, owner_sub=request.user.sub).first())
             out.append({
                 'app': definition.app,
+                # I1.4 v7 : nom lisible déclaré par l'app, sinon son identifiant.
+                'title': definition.definition.get('title') or definition.app,
                 'provider': provider.pk,
                 'services': [{
                     'name': s['name'], 'kind': s['kind'], 'model': s['model'],
@@ -463,7 +476,7 @@ class RotateView(APIView):
         act = _sync(Activation.objects.select_related('provider').filter(
             provider=provider, app=app, owner_sub=user.sub).first())
         if act is None or act.state not in (Activation.READY, Activation.OUTDATED) or not act.key_id:
-            return _err(409, 'not_ready', state=act.state if act else None, manage_url=AI_URL)
+            return _err(409, 'not_ready', state=_not_ready_state(act), manage_url=AI_URL)
         cred = UserCredential.objects.filter(provider=provider, owner_sub=user.sub).first()
         if cred is None:
             return _err(409, 'not_configured', manage_url=KEYS_URL)
@@ -594,7 +607,7 @@ class KeyView(APIView):
             if provider is not None:
                 _log('key', provider.pk, app=app, uid=act.owner_uid if act else '',
                      azp=user.client_id, ok=False, code='not_ready')
-            return _err(409, 'not_ready', state=act.state if act else None, manage_url=AI_URL)
+            return _err(409, 'not_ready', state=_not_ready_state(act), manage_url=AI_URL)
         cred = UserCredential.objects.filter(provider=provider, owner_sub=sub).first()
         _refresh_billing(cred, provider)
         if _over_budget(cred, provider):
