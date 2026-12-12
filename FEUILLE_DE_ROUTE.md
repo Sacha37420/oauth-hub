@@ -62,6 +62,22 @@ et `trusted-clients`, routes explicites), `backend/api/views.py` (`TokenView`, 4
 - [x] Connexion et lien direct en navigateur ; aucun jeton envoyé vers une autre origine (`page.route`) — vérifié le 2026-11-01 (lab-runner, `e2e_member`)
 **Vérifié le :** 2026-11-01 — non déployé (première tâche seulement). `bash chantiers/tests/essai.sh oauth-hub` : 98 tests OK ; image `oauth-hub-frontend:candidat` construite (`S256` dans le bundle) ; `docker compose config` : `host_ip: 127.0.0.1`.
 
+## Lot 5 — IA par fournisseur « clés fixes » (Modal), chantier `modal-ia`   ·   statut : livré
+**Objectif :** contrat `chantiers/modal-ia/CONTRAT.md` v6, I1 et I2 : fournisseur générique
+`static_keys` (graine `modal`), « Mes clés », « Mes IA », définitions d'apps, remise de clé, exécuteur
+`oauth-hub-modal`.
+**Tâches :**
+- [x] Modèles et migrations `0004`/`0005` ; `OAUTH_HUB_AI_APPS` (comptes de service, frontends) ; `LabUserOnly`
+- [x] Routes I1.3 à I1.5 (`api/views_ai.py`), client de l'exécuteur (`api/runner.py`), catalogue (`api/catalogue.py`)
+- [x] Exécuteur `modal/runner/` et gabarits `modal/kinds/{chat,ocr,image}` ; service `modal` du compose
+- [x] Pages « Mes clés » (`/keys`) et « Mes IA » (`/ai`)
+- [ ] Ⓟ Premier build réel chez Modal (architecte) : URL avant le premier conteneur, `proxy-tokens allow` sans RBAC, `billing summary` sur le plan Starter
+**Tests à passer avant de clore le lot :**
+- [x] `bash chantiers/tests/essai.sh oauth-hub` (backend, dont `api/tests/test_ia.py`)
+- [x] `cd modal && python3 -m unittest discover -s runner/tests -t .` (exécuteur, faux `modal`)
+- [x] `cd frontend && npm ci && npx ng build`
+**Vérifié le :** 2026-12-12 — non déployé. 182 tests backend OK, 49 tests de l'exécuteur OK, build Angular OK.
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 98 tests OK, puis `up -d --no-build` ; ports

@@ -41,7 +41,7 @@
       </section>
     }
 
-    @for (p of providers(); track p.slug) {
+    @for (p of oauthProviders(); track p.slug) {
       <section class="card">
         <div class="card-head">
           <div class="title-block">
@@ -132,7 +132,7 @@
       </section>
     }
 
-    @if (providers().length === 0) {
+    @if (oauthProviders().length === 0) {
       <section class="card">
         <p class="muted">Aucun site OAuth enregistré pour l'instant.</p>
       </section>

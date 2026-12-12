@@ -7,6 +7,8 @@ import { apiUrl } from './env';
  *  l'API ne le renvoie pas, seulement `has_client_secret`. */
 export interface Provider {
   slug: string;
+  /** `static_keys` : fournisseur à jeton fixe (Modal), géré dans « Mes clés ». */
+  kind: 'oauth2' | 'static_keys';
   display_name: string;
   authorization_url: string;
   token_url: string;
@@ -58,6 +60,101 @@ export interface TrustedClient {
 export type TrustedClientDraft = Pick<
   TrustedClient, 'client_id' | 'description' | 'enabled'
 >;
+
+// ── Clés fixes (Modal) et IA par app — contrat modal-ia I1.3 ────────────────
+
+/** Une ligne de `GET /api/keys/`. Le secret n'est jamais rendu. */
+export interface KeyProvider {
+  provider: string;
+  display_name: string;
+  credential_fields: string[];
+  credential: {
+    configured: boolean;
+    label: string;
+    updated_at: string | null;
+  };
+  cost_month_usd: number | null;
+  cost_at: string | null;
+  cap_usd: number;
+  credit_usd: number;
+}
+
+/** Corps de `PUT /api/keys/<slug>/credential/` : un champ par
+ *  `credential_fields`, plus `label` facultatif. */
+export type CredentialDraft = Record<string, string>;
+
+export interface CredentialSaved {
+  provider: string;
+  configured: true;
+  label: string;
+  updated_at: string;
+}
+
+export interface AiService {
+  name: string;
+  kind: string;
+  model: string;
+  gpu: string;
+}
+
+export type ActivationState = 'building' | 'ready' | 'error' | 'outdated' | 'stopping';
+
+export interface AiActivation {
+  state: ActivationState;
+  endpoints: Record<string, string>;
+  /** Identifiant du jeton de proxy — pas le secret. */
+  key_id: string;
+  updated_at: string;
+  error_code: string | null;
+  outdated: boolean;
+}
+
+/** Une ligne de `GET /api/ai/`. */
+export interface AiApp {
+  app: string;
+  provider: string;
+  services: AiService[];
+  activation: AiActivation | null;
+}
+
+/** `POST /api/ai/<app>/activate` : 202 (job lancé) ou 200 (déjà prêt). */
+export interface ActivateResponse {
+  app: string;
+  state: 'building' | 'ready';
+  job_id?: string;
+}
+
+/** `DELETE /api/ai/<app>/activate` : 202 avec corps, ou 204 sans. */
+export interface DeactivateResponse {
+  app: string;
+  state: 'stopping';
+  job_id: string;
+}
+
+export interface RotateResponse {
+  app: string;
+  key_id: string;
+}
+
+export type JobState = 'queued' | 'running' | 'succeeded' | 'failed';
+
+export interface AiJob {
+  job_id: string;
+  state: JobState;
+  step: string | null;
+  error_code: string | null;
+}
+
+/** Corps d'erreur d'oauth-hub : `{detail, code}` + champs propres au code. */
+export interface HubError {
+  detail?: string;
+  code?: string;
+  field?: string;
+  manage_url?: string;
+  cost_month_usd?: number | null;
+  cap_usd?: number;
+  state?: string | null;
+}
 
 export interface Me {
   email: string;
@@ -117,6 +214,51 @@ export class ApiService {
     return this.http.delete<void>(
       `${this.base}/api/trusted-clients/${encodeURIComponent(clientId)}/`,
     );
+  }
+
+  // ── Mes clés (fournisseurs à clés fixes) ──────────────────────────────────
+  listKeys(): Observable<KeyProvider[]> {
+    return this.http.get<KeyProvider[]>(`${this.base}/api/keys/`);
+  }
+
+  putCredential(slug: string, body: CredentialDraft): Observable<CredentialSaved> {
+    return this.http.put<CredentialSaved>(
+      `${this.base}/api/keys/${encodeURIComponent(slug)}/credential/`, body,
+    );
+  }
+
+  deleteCredential(slug: string): Observable<void> {
+    return this.http.delete<void>(
+      `${this.base}/api/keys/${encodeURIComponent(slug)}/credential/`,
+    );
+  }
+
+  // ── Mes IA (environnements par app) ───────────────────────────────────────
+  listAi(): Observable<AiApp[]> {
+    return this.http.get<AiApp[]>(`${this.base}/api/ai/`);
+  }
+
+  activateAi(app: string): Observable<ActivateResponse> {
+    return this.http.post<ActivateResponse>(
+      `${this.base}/api/ai/${encodeURIComponent(app)}/activate`, null,
+    );
+  }
+
+  /** 202 `{app, state: "stopping", job_id}` ou 204 (rien à arrêter → null). */
+  deactivateAi(app: string): Observable<DeactivateResponse | null> {
+    return this.http.delete<DeactivateResponse | null>(
+      `${this.base}/api/ai/${encodeURIComponent(app)}/activate`,
+    );
+  }
+
+  rotateAi(app: string): Observable<RotateResponse> {
+    return this.http.post<RotateResponse>(
+      `${this.base}/api/ai/${encodeURIComponent(app)}/rotate`, null,
+    );
+  }
+
+  getAiJob(app: string): Observable<AiJob> {
+    return this.http.get<AiJob>(`${this.base}/api/ai/${encodeURIComponent(app)}/job`);
   }
 
   // ── Mes connexions ────────────────────────────────────────────────────────

@@ -594,6 +594,33 @@ Base : `https://<DOMAIN>/oauth-hub-api`. Tout requiert
 jeton émis pour le client `oauth-hub` lui-même (`WritableFromHubOnly`, `backend/api/permissions.py`) :
 une autre app du lab, même autorisée, ne peut rien écrire, même avec le jeton d'un dev.
 
+### IA par fournisseur « clés fixes » (Modal) — chantier `modal-ia`
+
+Chaque utilisateur dépose le jeton de **son** compte Modal (« Mes clés ») et active l'IA d'une app
+**dans son compte** (« Mes IA ») ; oauth-hub y crée l'environnement `lab-<app>`, y déploie les
+gabarits du lab (`modal/kinds/`, paramétrés par le catalogue fermé `modal/catalogue.json`) et garde
+la clé d'accès (jeton de proxy `wk-`/`ws-`). Le jeton du compte ne sort jamais d'oauth-hub, sauf vers
+son exécuteur interne `oauth-hub-modal` (en mémoire, `modal/README.md`). Formes exactes des réponses :
+`chantiers/modal-ia/CONTRAT.md`, I1 (dépôt parent du lab).
+
+| Méthode | Chemin | Qui | Rôle |
+|---|---|---|---|
+| `GET` | `/api/keys/` | tous | Mes clés de compte (jamais rendues) et la consommation du mois |
+| `PUT` | `/api/keys/<slug>/credential/` | tous, depuis l'interface | Déposer le jeton (vérifié chez Modal avant d'être gardé) |
+| `DELETE` | `/api/keys/<slug>/credential/` | tous, depuis l'interface | Retirer le jeton |
+| `GET` | `/api/ai/` | tous | Apps qui déclarent une IA, et mon activation |
+| `POST`/`DELETE` | `/api/ai/<app>/activate` | tous, depuis l'interface | Construire / arrêter l'IA de l'app dans mon compte |
+| `POST` | `/api/ai/<app>/rotate` | depuis l'interface, ou le frontend de `<app>` | Nouvelle clé, l'ancienne supprimée |
+| `GET` | `/api/ai/<app>/job` | tous | Avancement du job (sans sortie brute) |
+| `PUT` | `/api/ai/apps/<app>/` | compte de service de `<app>` | Enregistrer `backend/lab-ai.json` |
+| `POST` | `/api/ai/<app>/key` | frontend de `<app>` (pour soi) ; compte de service de `<app>` (`on_behalf_of`) | **La clé** (`Cache-Control: no-store`) |
+
+Apps déclarées : `OAUTH_HUB_AI_APPS` (`.env`). Leur compte de service et leur frontend n'ouvrent que ces
+routes-là, pour leur app (`permissions.LabUserOnly` sur tout le reste). Au-delà de
+`OAUTH_HUB_MODAL_CAP_USD` (28 $ par défaut) de consommation mesurée dans le mois, plus aucune clé
+n'est remise. La vraie garantie reste la **limite de dépense à 0 $** que chaque titulaire règle dans
+son tableau de bord Modal.
+
 La documentation interactive (`/api/docs/`, `/api/schema/`) n'existe qu'en `DEBUG`
 (`backend/config/urls.py:28`) : en service, elle répond 404.
 

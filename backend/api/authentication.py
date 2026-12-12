@@ -52,7 +52,17 @@ class KeycloakUser:
         # demandé un jeton amont (cf. TokenView), information qui disparaîtrait
         # si on ne gardait que l'identité humaine.
         self.client_id: str = claims.get('azp', '')
+        # `sub` : identité immuable, à laquelle sont rattachées les clés fixes et
+        # les activations d'IA (un email peut changer dans l'annuaire).
+        self.sub: str = claims.get('sub', '')
+        self.uid: str = claims.get('preferred_username', '')
         self.pk = self.email
+        # Client accepté par la liste `TrustedClient` (accès complet d'un
+        # utilisateur) ou seulement comme frontend d'une app à IA (OAUTH_HUB_AI_APPS),
+        # qui n'ouvre que la remise de SA clé pour CETTE app (I1.2).
+        self.is_trusted_client: bool = True
+        self.ai_frontend_apps: frozenset[str] = frozenset()
+        self.is_service_account = False
 
     def __str__(self) -> str:
         return self.username
@@ -68,6 +78,38 @@ class KeycloakUser:
             g.strip() for g in settings.OAUTH_HUB_ADMIN_GROUPS.split(',') if g.strip()
         }
         return bool(admin_groups & set(self.groups))
+
+
+class KeycloakServiceUser:
+    """Compte de service d'une app à IA (`<app>-admin`, client_credentials).
+
+    Même mécanisme que `storage` (KEYCLOAK_SERVICE_WRITE_SHARES) : pas d'humain
+    derrière, donc ni email ni groupes à exiger. Ce que ce compte peut faire est
+    borné ailleurs, en un seul endroit par route : enregistrer la définition de
+    SON app (I1.4) et obtenir la clé de SON app au nom d'un utilisateur qui l'a
+    activée (I1.5). Toute autre route le refuse (`permissions.LabUserOnly`).
+    """
+
+    is_authenticated = True
+    is_active = True
+    is_service_account = True
+    is_vault_admin = False
+    is_trusted_client = False
+    ai_frontend_apps: frozenset[str] = frozenset()
+    groups: list[str] = []
+
+    def __init__(self, client_id: str, app: str, claims: dict) -> None:
+        self.client_id = client_id
+        self.app = app
+        self.claims = claims
+        self.sub = ''
+        self.uid = ''
+        self.username = f'service:{client_id}'
+        self.email = ''
+        self.pk = self.username
+
+    def __str__(self) -> str:
+        return self.username
 
 
 class KeycloakJWTAuthentication(BaseAuthentication):
@@ -121,7 +163,22 @@ class KeycloakJWTAuthentication(BaseAuthentication):
             raise AuthenticationFailed('Token invalide : clé de signature introuvable.') from exc
 
         azp = claims.get('azp')
-        if not TrustedClient.is_trusted(azp):
+        # Clients intégrés du realm (`admin-cli` en tête) : refusés AVANT toute
+        # autre liste, même si un `.env` les nommait dans OAUTH_HUB_AI_APPS.
+        if not azp or azp in TrustedClient.RESERVED_CLIENT_IDS:
+            raise AuthenticationFailed(f"Ce token a été émis par un client non autorisé : '{azp}'.")
+
+        # Compte de service d'une app à IA (I1.2) : pas d'email ni de groupes.
+        service = settings.OAUTH_HUB_AI_APPS.get(azp)
+        if service is not None and azp != settings.KEYCLOAK_CLIENT_ID:
+            return KeycloakServiceUser(azp, service['app'], claims), token
+
+        trusted = TrustedClient.is_trusted(azp)
+        ai_frontend_apps = frozenset(
+            entry['app'] for entry in settings.OAUTH_HUB_AI_APPS.values()
+            if entry['frontend_client'] == azp
+        )
+        if not trusted and not ai_frontend_apps:
             raise AuthenticationFailed(
                 f"Ce token a été émis par un client non autorisé : '{azp}'. "
                 "Un développeur doit ajouter ce client_id dans la page « Apps "
@@ -158,4 +215,7 @@ class KeycloakJWTAuthentication(BaseAuthentication):
                 "stable, impossible de rattacher un jeton amont à une personne."
             )
 
-        return KeycloakUser(claims), token
+        user = KeycloakUser(claims)
+        user.is_trusted_client = trusted
+        user.ai_frontend_apps = ai_frontend_apps
+        return user, token

@@ -1,0 +1,209 @@
+// Styles communs à « Mes clés » et « Mes IA » (repris d'« Apps autorisées »).
+// Aucune couleur en dur — tout passe par les tokens Foyer de src/styles.scss.
+
+.page-ia {
+  max-width: 860px;
+  margin: var(--space-6) auto;
+  padding: 0 var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.intro {
+  h2 { margin: 0 0 var(--space-2); font-size: var(--text-2xl); }
+  p  { margin: 0; color: var(--text-mute); font-size: var(--text-sm); max-width: 62ch; }
+}
+
+// ── Bandeaux de retour ───────────────────────────────────────────────────────
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.banner-ok    { background: var(--success-tint); color: var(--success); }
+.banner-error { background: var(--danger-tint);  color: var(--danger); }
+
+.banner-close {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: var(--text-lg);
+  line-height: 1;
+  // Cible tactile minimale imposée par Foyer, sans exception.
+  min-width: 44px;
+  min-height: 44px;
+}
+
+// ── Fiches ──────────────────────────────────────────────────────────────────
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-5) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+
+  h3 { margin: 0; font-size: var(--text-lg); }
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.title-block {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.badge {
+  padding: var(--space-1) var(--space-3);
+  background: var(--accent-tint);
+  color: var(--accent-deep);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-ok  { background: var(--success-tint); color: var(--success); }
+.badge-off { background: var(--danger-tint);  color: var(--danger); }
+
+.muted { margin: 0; color: var(--text-mute); font-size: var(--text-sm); }
+
+.meta { margin: 0; color: var(--text-mute); font-size: var(--text-xs); }
+
+// ── Boutons ──────────────────────────────────────────────────────────────────
+.actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.btn {
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) { border-color: var(--accent); }
+  &:disabled { opacity: 0.6; cursor: not-allowed; }
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-on);
+  border-color: var(--accent);
+}
+
+.btn-ghost  { background: transparent; }
+.btn-danger { color: var(--danger); border-color: var(--danger); }
+
+// ── Formulaire ───────────────────────────────────────────────────────────────
+.card-edit-inline {
+  margin-top: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+
+  label { font-size: var(--text-sm); font-weight: 600; color: var(--text); }
+
+  input[type='text'],
+  input[type='password'] {
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+
+    &:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    &:disabled { opacity: 0.6; }
+  }
+
+  small {
+    color: var(--text-mute);
+    font-size: var(--text-xs);
+
+    code { font-family: var(--font-mono); }
+  }
+}
+
+.form-actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.loading { color: var(--text-mute); font-size: var(--text-sm); }
+
+// ── Ajouts « Mes clés » / « Mes IA » ─────────────────────────────────────────
+.banner-warn { background: var(--warning-tint); color: var(--text); }
+.banner-info { background: var(--accent-tint);  color: var(--text); }
+
+.badge-warn { background: var(--warning-tint); color: var(--warning); }
+
+.field-error {
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.waiting {
+  margin: 0;
+  color: var(--text-mute);
+  font-size: var(--text-sm);
+}
+
+.link {
+  color: var(--accent);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+dl.facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--text-sm);
+
+  dt { color: var(--text-mute); }
+  dd { margin: 0; color: var(--text); word-break: break-all; }
+  code { font-family: var(--font-mono); font-size: var(--text-xs); }
+}

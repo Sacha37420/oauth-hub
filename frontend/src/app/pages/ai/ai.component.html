@@ -1,0 +1,145 @@
+<main class="page-ia">
+
+  <header class="intro">
+    <h2>Mes IA</h2>
+    <p>
+      Chaque application qui utilise l'IA décrit ses modèles ; en l'activant, vous
+      créez son environnement dans <strong>votre</strong> compte Modal, sur votre
+      crédit. L'application n'obtient une clé qu'en votre nom, et seulement tant
+      que l'IA est activée ici.
+    </p>
+  </header>
+
+  @if (focusApp() && !focusMissing()) {
+    <div class="banner banner-info" role="status">
+      Cette application demande l'IA : activez-la ici.
+    </div>
+  }
+  @if (focusMissing()) {
+    <div class="banner banner-warn" role="status">
+      L'application « {{ focusApp() }} » n'a pas encore déclaré son IA au lab.
+    </div>
+  }
+
+  @if (notice()) {
+    <div class="banner banner-ok" role="status">
+      {{ notice() }}
+      <button type="button" class="banner-close" (click)="notice.set(null)" aria-label="Fermer">×</button>
+    </div>
+  }
+  @if (error()) {
+    <div class="banner banner-error" role="alert">
+      {{ error() }}
+      <button type="button" class="banner-close" (click)="error.set(null)" aria-label="Fermer">×</button>
+    </div>
+  }
+
+  @if (loading() && apps().length === 0) {
+    <p class="loading">Chargement…</p>
+  } @else {
+
+    @for (a of apps(); track a.app) {
+      <section class="card" [id]="cardId(a.app)" [class.focus]="focusApp() === a.app">
+        <div class="card-head">
+          <div class="title-block">
+            <h3>{{ a.app }}</h3>
+            <span class="muted">{{ a.provider }}</span>
+          </div>
+          <div class="status-block">
+            @if (!a.activation) {
+              <span class="badge">Non activée</span>
+            } @else {
+              @switch (a.activation.state) {
+                @case ('ready') { <span class="badge badge-ok">{{ stateLabel('ready') }}</span> }
+                @case ('error') { <span class="badge badge-off">{{ stateLabel('error') }}</span> }
+                @case ('outdated') { <span class="badge badge-ok">Prête</span> }
+                @default { <span class="badge badge-warn">{{ stateLabel(a.activation.state) }}</span> }
+              }
+              @if (isOutdated(a)) {
+                <span class="badge badge-warn">Mise à jour disponible</span>
+              }
+            }
+          </div>
+        </div>
+
+        <ul class="services" aria-label="Services">
+          @for (s of a.services; track s.name) {
+            <li>
+              <strong>{{ s.name }}</strong>
+              <span class="muted">{{ s.kind }}</span>
+              <code>{{ s.model }}</code>
+              <span class="badge">{{ s.gpu }}</span>
+            </li>
+          }
+        </ul>
+
+        @if (a.activation; as act) {
+          <dl class="facts">
+            @for (e of act.endpoints | keyvalue; track e.key) {
+              <dt>{{ e.key }}</dt>
+              <dd><code>{{ e.value }}</code></dd>
+            }
+            @if (act.key_id) {
+              <dt>Clé (identifiant)</dt>
+              <dd><code>{{ act.key_id }}</code></dd>
+            }
+            <dt>Mise à jour</dt>
+            <dd>{{ act.updated_at | date:'dd/MM/yyyy HH:mm' }}</dd>
+            @if (act.error_code) {
+              <dt>Erreur</dt>
+              <dd><code>{{ act.error_code }}</code></dd>
+            }
+          </dl>
+        }
+
+        @if (jobs()[a.app]; as job) {
+          <p class="job" role="status">
+            {{ jobLabel(job.state) }}@if (job.step) { — {{ job.step }} }
+            @if (job.error_code) { (<code>{{ job.error_code }}</code>) }
+          </p>
+        }
+
+        @if (cardErrors()[a.app]; as ce) {
+          <div class="banner banner-error" role="alert">
+            <span>
+              {{ ce.message }}
+              @if (ce.keysLink) {
+                <a routerLink="/keys" class="link">Ouvrir « Mes clés »</a>
+              }
+            </span>
+            <button type="button" class="banner-close"
+                    (click)="dismissCardError(a.app)" aria-label="Fermer">×</button>
+          </div>
+        }
+
+        <div class="actions">
+          @if (canActivate(a)) {
+            <button type="button" class="btn btn-primary"
+                    [disabled]="pending()[a.app]" (click)="activate(a)">
+              {{ a.activation ? 'Réessayer l\'activation' : 'Activer' }}
+            </button>
+          }
+          @if (canUpdate(a)) {
+            <button type="button" class="btn btn-primary"
+                    [disabled]="pending()[a.app]" (click)="activate(a)">Mettre à jour</button>
+          }
+          @if (isRunning(a) && !inTransition(a)) {
+            <button type="button" class="btn"
+                    [disabled]="pending()[a.app]" (click)="rotate(a)">Changer la clé</button>
+          }
+          @if (canDeactivate(a)) {
+            <button type="button" class="btn btn-ghost btn-danger"
+                    [disabled]="pending()[a.app]" (click)="deactivate(a)">Désactiver</button>
+          }
+          @if (pending()[a.app]) {
+            <span class="waiting" role="status">Envoi…</span>
+          }
+        </div>
+      </section>
+    } @empty {
+      <section class="card">
+        <p class="muted">Aucune application du lab n'a encore déclaré d'IA.</p>
+      </section>
+    }
+  }
+</main>

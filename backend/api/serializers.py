@@ -51,8 +51,36 @@ class ProviderSerializer(serializers.ModelSerializer):
             'default_scopes', 'scope_separator', 'use_pkce',
             'account_url', 'account_label_field',
             'enabled', 'notes', 'updated_at', 'updated_by',
+            'kind', 'credential_fields', 'auth_scheme', 'endpoint_host_suffixes', 'runner',
         ]
-        read_only_fields = ['updated_at', 'updated_by']
+        # Les champs « clés fixes » sont de la donnée posée par migration (graine
+        # `modal`) : un fournisseur de ce type ne se crée ni ne se transforme par
+        # l'API — ce qu'il exécute (`runner`) n'est pas une saisie de formulaire.
+        read_only_fields = [
+            'updated_at', 'updated_by',
+            'kind', 'credential_fields', 'auth_scheme', 'endpoint_host_suffixes', 'runner',
+        ]
+
+    #: Seuls champs modifiables d'un fournisseur « clés fixes ».
+    STATIC_KEYS_WRITABLE = {'display_name', 'enabled', 'notes'}
+    #: Exigés pour un site OAuth2 (facultatifs en base depuis l'ajout des « clés fixes »).
+    OAUTH2_REQUIRED = ('authorization_url', 'token_url', 'client_id')
+
+    def validate(self, attrs):
+        instance = self.instance
+        if instance is not None and instance.kind != Provider.KIND_OAUTH2:
+            extra = set(attrs) - self.STATIC_KEYS_WRITABLE
+            if extra:
+                raise serializers.ValidationError({
+                    sorted(extra)[0]: "Non modifiable pour un fournisseur à clés fixes.",
+                })
+            return attrs
+        for field in self.OAUTH2_REQUIRED:
+            present = field in attrs
+            value = attrs.get(field) if present else getattr(instance, field, '')
+            if (instance is None or present) and not value:
+                raise serializers.ValidationError({field: "Ce champ est obligatoire."})
+        return attrs
 
     def get_fields(self):
         # `slug` est la clé primaire ET l'identifiant d'URL dont dépendent les

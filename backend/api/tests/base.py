@@ -63,6 +63,7 @@ def token(uid: str = 'alice', groups=MEMBRE, azp=HUB, *, email=_ABSENT,
           exp_in: int = 300, key=_RSA, algorithm: str = 'RS256') -> str:
     """Un jeton tel que Keycloak l'émettrait, signé par la clé locale."""
     claims = {
+        'sub': f'sub-{uid}',
         'preferred_username': uid,
         'exp': int(time.time()) + exp_in,
         'iat': int(time.time()) - 5,

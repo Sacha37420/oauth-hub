@@ -1,0 +1,97 @@
+"""Catalogue fermé des modèles d'un exécuteur, et validation d'une définition d'app (I1.4).
+
+Le catalogue (`oauth-hub/modal/catalogue.json`) est la propriété du lab : copié dans l'image du
+backend et dans celle de l'exécuteur. Une app ne choisit que des **identifiants** du catalogue et
+des **noms** de services — aucun code, aucune image, aucun GPU libre. L'exécuteur revalide la même
+définition (défense en profondeur, `modal/runner/catalogue.py`).
+
+Le catalogue est relu à chaque appel : quelques centaines d'octets, et aucun état périmé possible
+après un redéploiement de l'image.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from django.conf import settings
+
+SERVICE_RE = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
+KINDS = ('chat', 'ocr', 'image')
+
+
+class InvalidDefinition(Exception):
+    def __init__(self, field: str, detail: str) -> None:
+        super().__init__(field)
+        self.field = field
+        self.detail = detail
+
+
+def load(runner: str) -> dict:
+    """Les modèles du catalogue de cet exécuteur ; `{}` si illisible (rien n'est alors accepté)."""
+    conf = settings.OAUTH_HUB_RUNNERS.get(runner) or {}
+    path = conf.get('catalogue')
+    if not path:
+        return {}
+    try:
+        with open(path, encoding='utf-8') as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    models = data.get('models') if isinstance(data, dict) else None
+    return models if isinstance(models, dict) else {}
+
+
+def canonical(definition: dict) -> str:
+    return json.dumps(definition, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+
+
+def sha256(definition: dict) -> str:
+    return hashlib.sha256(canonical(definition).encode()).hexdigest()
+
+
+def validate(body, provider_slugs: set[str], models_for) -> dict:
+    """Valide le contenu de `lab-ai.json`. Rend la définition normalisée.
+
+    `provider_slugs` : fournisseurs « clés fixes » actifs ; `models_for(slug)` : modèles du
+    catalogue de l'exécuteur de ce fournisseur. Lève InvalidDefinition(field, detail).
+    """
+    if not isinstance(body, dict):
+        raise InvalidDefinition('body', "La définition doit être un objet JSON.")
+    unknown = set(body) - {'version', 'provider', 'services'}
+    if unknown:
+        raise InvalidDefinition(sorted(unknown)[0], "Champ inconnu.")
+    version = body.get('version')
+    if version != 1 or isinstance(version, bool):
+        raise InvalidDefinition('version', "Seule la version 1 est prise en charge.")
+    provider = body.get('provider')
+    if not isinstance(provider, str) or provider not in provider_slugs:
+        raise InvalidDefinition('provider', "Fournisseur inconnu ou inactif.")
+    services = body.get('services')
+    if not isinstance(services, list) or not 1 <= len(services) <= 3:
+        raise InvalidDefinition('services', "De 1 à 3 services.")
+    models = models_for(provider)
+    seen: set[str] = set()
+    out = []
+    for i, svc in enumerate(services):
+        where = f'services[{i}]'
+        if not isinstance(svc, dict):
+            raise InvalidDefinition(where, "Un service doit être un objet.")
+        unknown = set(svc) - {'name', 'kind', 'model'}
+        if unknown:
+            raise InvalidDefinition(f'{where}.{sorted(unknown)[0]}', "Champ inconnu.")
+        name, kind, model = svc.get('name'), svc.get('kind'), svc.get('model')
+        if not isinstance(name, str) or not SERVICE_RE.match(name):
+            raise InvalidDefinition(f'{where}.name', "Nom de service invalide.")
+        if name in seen:
+            raise InvalidDefinition(f'{where}.name', "Nom de service en double.")
+        seen.add(name)
+        if kind not in KINDS:
+            raise InvalidDefinition(f'{where}.kind', "Type inconnu (chat, ocr ou image).")
+        entry = models.get(model) if isinstance(model, str) else None
+        if not isinstance(entry, dict):
+            raise InvalidDefinition(f'{where}.model', "Modèle hors catalogue.")
+        if entry.get('kind') != kind:
+            raise InvalidDefinition(f'{where}.kind', "Ce modèle n'est pas de ce type.")
+        out.append({'name': name, 'kind': kind, 'model': model})
+    return {'version': 1, 'provider': provider, 'services': out}

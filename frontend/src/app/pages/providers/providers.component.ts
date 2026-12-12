@@ -48,6 +48,12 @@ export class ProvidersComponent implements OnInit {
   draft: ProviderDraft = { ...EMPTY_DRAFT };
   saving = signal(false);
 
+  /** Seuls les sites OAuth2 : un fournisseur « clés fixes » (Modal) se gère
+   *  dans « Mes clés ». `kind` absent (backend antérieur) = OAuth2. */
+  oauthProviders = computed(() =>
+    this.providers().filter(p => (p.kind ?? 'oauth2') === 'oauth2'),
+  );
+
   /** Index des connexions par slug — évite un find() dans le template. */
   private connectionBySlug = computed(() => {
     const map = new Map<string, Connection>();

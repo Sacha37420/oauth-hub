@@ -35,6 +35,8 @@ export class AppComponent {
     { path: '/',        label: 'Accueil', abbr: 'Ac', exact: true },
     { path: '/providers', label: 'Sites OAuth', abbr: 'Si' },
     { path: '/trusted-clients', label: 'Apps autorisées', abbr: 'Ap' },
+    { path: '/keys',      label: 'Mes clés',    abbr: 'Cl' },
+    { path: '/ai',        label: 'Mes IA',      abbr: 'IA' },
     { path: '/profile',   label: 'Profil',      abbr: 'Pr' },
   ];
 
