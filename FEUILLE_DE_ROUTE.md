@@ -76,7 +76,30 @@ et `trusted-clients`, routes explicites), `backend/api/views.py` (`TokenView`, 4
 - [x] `bash chantiers/tests/essai.sh oauth-hub` (backend, dont `api/tests/test_ia.py`)
 - [x] `cd modal && python3 -m unittest discover -s runner/tests -t .` (exécuteur, faux `modal`)
 - [x] `cd frontend && npm ci && npx ng build`
-**Vérifié le :** 2026-12-12 — non déployé. 182 tests backend OK, 49 tests de l'exécuteur OK, build Angular OK.
+**Vérifié le :** 2026-12-12 — 182 tests backend OK, 49 tests de l'exécuteur OK, build Angular OK.
+Déployé le 2026-12-12 (`389467d`, PR #6).
+
+## Lot 6 — Lisibilité côté utilisateur (contrat modal-ia v7)   ·   statut : livré
+**Objectif :** contrat `chantiers/modal-ia/CONTRAT.md` v7, § 9 et § 9.1 : `title` des définitions
+d'apps (I1.4 v7) ; pages « Mes clés », « Mes IA » et accueil qui expliquent le compte, l'ordre, le
+coût, la vraie portée d'un jeton Modal et chaque échec.
+**Tâches :**
+- [x] `title` facultatif (1 à 60 caractères, sans `<`/`>`) accepté par `api/catalogue.py` et
+  `modal/runner/catalogue.py`, gardé avec la définition, hors empreinte (aucune activation `outdated`
+  pour un titre), rendu par `GET /api/ai/` (repli : `app`), affiché à la place du slug
+- [x] « Mes clés » : pas-à-pas numéroté (compte Starter, limite de dépense, jeton à durée limitée,
+  coller, activer), portée honnête du jeton, Token ID visible et Token Secret masqué
+- [x] « Mes IA » : renvoi à « Mes clés », « Activer » grisé sans jeton, coût par carte d'après le GPU
+  (`pages/ia-textes.ts`, prix daté), bandeau du lien profond avec le titre, crédit épuisé
+- [x] Une phrase et un geste par `error_code` (exécuteur et routes), code brut en petit ; étapes des jobs lisibles
+- [x] Accueil : entrée « IA du lab (Modal) » vers « Mes clés » et « Mes IA »
+- [x] README (tests, variables, seuil `>=`, `title`) ; libellé du catalogue de `qwen2.5-coder-7b-instruct`
+**Tests à passer avant de clore le lot :**
+- [x] `bash chantiers/tests/essai.sh oauth-hub` (dont `TitreV7Tests`)
+- [x] `cd modal && python3 -m unittest discover -s runner/tests -t .` (dont `TitreDeDefinitionTests`)
+- [x] `cd frontend && npm ci && npx ng build`
+**Vérifié le :** 2026-12-12 — non déployé. 187 tests backend OK, 55 tests de l'exécuteur OK, build Angular OK
+(seuls avertissements : budgets SCSS d'`app.scss` et de `providers`, préexistants). Pages non vues en navigateur réel.
 
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant

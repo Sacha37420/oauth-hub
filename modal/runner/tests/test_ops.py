@@ -62,6 +62,22 @@ class BuildTests(Bench):
         self.assertNotIn(["environment", "create", ENV], args)
         self.assertFalse(any(a[:3] == ["workspace", "proxy-tokens", "delete"] for a in args))
 
+    def test_build_avec_titre_v7(self):
+        # I1.4 v7 : le backend transmet la définition telle qu'enregistrée, `title` compris ;
+        # le déploiement est exactement celui de la même définition sans titre.
+        job = self.run_job(build_body({**DEF_ONE, "title": "Mon app"}))
+        self.assertEqual(job["state"], "succeeded", job)
+        avec = self.modal_args()
+        self.assertTrue(any(a[0] == "deploy" for a in avec))
+        self.assertFalse(any("Mon app" in " ".join(a) for a in avec))
+        deploys = [c["env"] for c in self.calls() if c["prog"] == "modal" and c["args"][0] == "deploy"]
+        self.assertFalse(any("Mon app" in v for env in deploys for v in env.values()))
+
+    def test_build_titre_invalide(self):
+        job = self.run_job(build_body({**DEF_ONE, "title": "<script>"}))
+        self.assertEqual((job["state"], job["error_code"]), ("failed", "invalid_definition"))
+        self.assertEqual(self.modal_args(), [])
+
     def test_url_hors_modal(self):
         for url in ("https://evil.example.com/", "http://ws--chat.modal.run",
                     "https://modal.run.evil.com", "https://user:pw@x.modal.run", ""):

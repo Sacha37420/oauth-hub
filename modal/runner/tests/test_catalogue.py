@@ -4,7 +4,8 @@ import json
 import os
 import unittest
 
-from runner.catalogue import (CatalogueError, load_catalogue, service_env, validate_catalogue)
+from runner.catalogue import (CatalogueError, InvalidDefinition, load_catalogue, service_env,
+                               validate_catalogue, validate_definition)
 
 from .helpers import MODAL_ROOT
 
@@ -54,3 +55,31 @@ class CatalogueTests(unittest.TestCase):
             "LAB_HF_REPO": "deepseek-ai/DeepSeek-OCR",
             "LAB_HF_REVISION": cat["models"]["deepseek-ocr"]["revision"],
             "LAB_GPU": "L4", "LAB_TOOL_CALL_PARSER": "", "LAB_MAX_MODEL_LEN": "8192"})
+
+
+class TitreDeDefinitionTests(unittest.TestCase):
+    """Contrat I1.4 v7 : `title` facultatif, vérifié, jamais utilisé pour déployer."""
+
+    def setUp(self):
+        self.cat = load_catalogue(PATH)
+        self.base = {"version": 1, "provider": "modal",
+                     "services": [{"name": "chat", "kind": "chat", "model": "qwen3-4b-instruct"}]}
+
+    def test_titre_accepte_et_sans_effet_sur_les_services(self):
+        sans = validate_definition(self.base, self.cat)
+        avec = validate_definition({**self.base, "title": "Craft Lab"}, self.cat)
+        self.assertEqual(sans, avec)
+        validate_definition({**self.base, "title": "x" * 60}, self.cat)
+        validate_definition({**self.base, "title": "Atelier d'été — « IA »"}, self.cat)
+
+    def test_absent_comme_en_v6(self):
+        self.assertEqual(len(validate_definition(self.base, self.cat)), 1)
+
+    def test_titres_refuses(self):
+        for bad in ("", "   ", "x" * 61, "<b>gras</b>", "a > b", "ligne\nnouvelle", 42, None, ["x"]):
+            with self.subTest(title=bad), self.assertRaises(InvalidDefinition):
+                validate_definition({**self.base, "title": bad}, self.cat)
+
+    def test_autre_cle_toujours_refusee(self):
+        with self.assertRaises(InvalidDefinition):
+            validate_definition({**self.base, "title": "Ok", "image": "evil"}, self.cat)

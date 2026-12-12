@@ -3,21 +3,39 @@
   <header class="intro">
     <h2>Mes IA</h2>
     <p>
-      Chaque application qui utilise l'IA décrit ses modèles ; en l'activant, vous
-      créez son environnement dans <strong>votre</strong> compte Modal, sur votre
-      crédit. L'application n'obtient une clé qu'en votre nom, et seulement tant
-      que l'IA est activée ici.
+      Commencez par <a routerLink="/keys" class="link-inline">« Mes clés »</a> : sans le jeton de
+      votre compte Modal, rien ne peut être activé ici. Ensuite, activez l'IA de chaque
+      application qui en a besoin : le lab la construit dans <strong>votre</strong> compte Modal,
+      sur votre crédit. L'application n'obtient une clé qu'en votre nom, et seulement tant que
+      son IA est activée ici.
     </p>
   </header>
 
-  @if (focusApp() && !focusMissing()) {
-    <div class="banner banner-info" role="status">
-      Cette application demande l'IA : activez-la ici.
+  @if (noKeyAtAll()) {
+    <div class="banner banner-warn" role="status">
+      <span>
+        Aucun jeton Modal n'est enregistré pour votre compte : « Activer » reste grisé.
+        <a routerLink="/keys" class="link">Déposer mon jeton dans « Mes clés »</a>
+      </span>
     </div>
+  }
+
+  @for (k of overBudget(); track k.provider) {
+    <div class="banner banner-warn" role="status">
+      <span>
+        Crédit {{ k.display_name }} du mois presque épuisé : l'IA reprend le mois prochain.
+        <a routerLink="/keys" class="link">Voir ma consommation dans « Mes clés »</a>
+      </span>
+    </div>
+  }
+
+  @if (focusBanner(); as fb) {
+    <div class="banner banner-info" role="status">{{ fb }}</div>
   }
   @if (focusMissing()) {
     <div class="banner banner-warn" role="status">
-      L'application « {{ focusApp() }} » n'a pas encore déclaré son IA au lab.
+      L'application « {{ focusApp() }} » n'a pas encore déclaré son IA au lab : elle apparaîtra ici
+      à son prochain démarrage. Si cela dure, prévenez l'administrateur du lab.
     </div>
   }
 
@@ -42,8 +60,7 @@
       <section class="card" [id]="cardId(a.app)" [class.focus]="focusApp() === a.app">
         <div class="card-head">
           <div class="title-block">
-            <h3>{{ a.app }}</h3>
-            <span class="muted">{{ a.provider }}</span>
+            <h3>{{ a.title }}</h3>
           </div>
           <div class="status-block">
             @if (!a.activation) {
@@ -62,7 +79,7 @@
           </div>
         </div>
 
-        <ul class="services" aria-label="Services">
+        <ul class="services" aria-label="Modèles">
           @for (s of a.services; track s.name) {
             <li>
               <strong>{{ s.name }}</strong>
@@ -72,6 +89,8 @@
             </li>
           }
         </ul>
+
+        <p class="cost">{{ cost(a) }}</p>
 
         @if (a.activation; as act) {
           <dl class="facts">
@@ -85,43 +104,48 @@
             }
             <dt>Mise à jour</dt>
             <dd>{{ act.updated_at | date:'dd/MM/yyyy HH:mm' }}</dd>
-            @if (act.error_code) {
-              <dt>Erreur</dt>
-              <dd><code>{{ act.error_code }}</code></dd>
-            }
           </dl>
         }
 
         @if (jobs()[a.app]; as job) {
-          <p class="job" role="status">
-            {{ jobLabel(job.state) }}@if (job.step) { — {{ job.step }} }
-            @if (job.error_code) { (<code>{{ job.error_code }}</code>) }
-          </p>
+          @if (job.state !== 'failed') {
+            <p class="job" role="status">
+              {{ jobLabel(job.state) }}@if (job.step) { — {{ step(job.step) }} }
+            </p>
+          }
         }
 
-        @if (cardErrors()[a.app]; as ce) {
+        @if (shownError(a); as ce) {
           <div class="banner banner-error" role="alert">
             <span>
-              {{ ce.message }}
-              @if (ce.keysLink) {
-                <a routerLink="/keys" class="link">Ouvrir « Mes clés »</a>
+              {{ ce.text }}
+              <span class="err-action">
+                {{ ce.action }}
+                @if (ce.keysLink) {
+                  <a routerLink="/keys" class="link">Ouvrir « Mes clés »</a>
+                }
+              </span>
+              @if (ce.code) {
+                <small class="err-code">Code : <code>{{ ce.code }}</code></small>
               }
             </span>
-            <button type="button" class="banner-close"
-                    (click)="dismissCardError(a.app)" aria-label="Fermer">×</button>
+            @if (cardErrors()[a.app]) {
+              <button type="button" class="banner-close"
+                      (click)="dismissCardError(a.app)" aria-label="Fermer">×</button>
+            }
           </div>
         }
 
         <div class="actions">
           @if (canActivate(a)) {
             <button type="button" class="btn btn-primary"
-                    [disabled]="pending()[a.app]" (click)="activate(a)">
-              {{ a.activation ? 'Réessayer l\'activation' : 'Activer' }}
+                    [disabled]="pending()[a.app] || activateBlocked(a)" (click)="activate(a)">
+              {{ a.activation ? 'Relancer la construction' : 'Activer' }}
             </button>
           }
           @if (canUpdate(a)) {
             <button type="button" class="btn btn-primary"
-                    [disabled]="pending()[a.app]" (click)="activate(a)">Mettre à jour</button>
+                    [disabled]="pending()[a.app] || activateBlocked(a)" (click)="activate(a)">Mettre à jour</button>
           }
           @if (isRunning(a) && !inTransition(a)) {
             <button type="button" class="btn"
@@ -135,6 +159,12 @@
             <span class="waiting" role="status">Envoi…</span>
           }
         </div>
+        @if ((canActivate(a) || canUpdate(a)) && activateBlocked(a)) {
+          <p class="muted">
+            Déposez d'abord votre jeton Modal :
+            <a routerLink="/keys" class="link">« Mes clés »</a>
+          </p>
+        }
       </section>
     } @empty {
       <section class="card">

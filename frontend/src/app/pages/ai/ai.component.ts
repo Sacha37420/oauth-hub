@@ -6,7 +6,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subscription, switchMap, takeWhile, timer } from 'rxjs';
 
-import { AiApp, AiJob, ApiService, HubError } from '../../core/api.service';
+import { AiApp, AiJob, ApiService, HubError, KeyProvider } from '../../core/api.service';
+import { costSentence, errorMessage, stepLabel } from '../ia-textes';
 
 const POLL_MS = 3000;
 
@@ -26,10 +27,20 @@ const JOB_LABELS: Record<string, string> = {
   failed: 'Échec',
 };
 
-/** Erreur affichée dans la carte d'une app. `keysLink` : proposer « Mes clés ». */
-interface CardError {
-  message: string;
+/**
+ * Erreur affichée dans la carte d'une app : une phrase, un geste, le code brut en petit
+ * (contrat modal-ia v7, § 9.1 point 4). `keysLink` : proposer « Mes clés ».
+ */
+export interface CardError {
+  text: string;
+  action: string;
+  code?: string | null;
   keysLink?: boolean;
+}
+
+function cardError(code: string | null | undefined, text?: string): CardError {
+  const m = errorMessage(code);
+  return { text: text ?? m.text, action: m.action, code: code ?? null, keysLink: m.link === 'keys' };
 }
 
 /**
@@ -62,6 +73,8 @@ export class AiComponent implements OnInit {
   /** Dernier état connu du job, par app. */
   jobs = signal<Record<string, AiJob>>({});
   cardErrors = signal<Record<string, CardError>>({});
+  /** Jetons de compte déposés, par fournisseur (`GET /api/keys/`). `null` : pas encore lu. */
+  keys = signal<KeyProvider[] | null>(null);
 
   private polls = new Map<string, Subscription>();
   private scrolled = false;
@@ -75,6 +88,78 @@ export class AiComponent implements OnInit {
         this.scrollToFocus();
       });
     this.reload();
+    this.loadKeys();
+  }
+
+  /** Lit « Mes clés » pour savoir si « Activer » a un sens. Échec ⇒ on n'empêche rien. */
+  private loadKeys(): void {
+    this.api.listKeys().subscribe({
+      next: (list) => this.keys.set(list),
+      error: () => this.keys.set(null),
+    });
+  }
+
+  private keyOf(provider: string): KeyProvider | undefined {
+    return this.keys()?.find(k => k.provider === provider);
+  }
+
+  /** Aucun jeton déposé pour le fournisseur de cette app (certain, pas supposé). */
+  missingKey(a: AiApp): boolean {
+    const k = this.keyOf(a.provider);
+    return !!k && !k.credential.configured;
+  }
+
+  /** Aucun jeton déposé chez aucun fournisseur à clés : renvoi en tête de page. */
+  noKeyAtAll(): boolean {
+    const list = this.keys();
+    return !!list && list.length > 0 && list.every(k => !k.credential.configured);
+  }
+
+  /** Fournisseurs dont la consommation du mois a atteint le seuil du lab. */
+  overBudget(): KeyProvider[] {
+    return (this.keys() ?? []).filter(k => k.cost_month_usd != null && k.cost_month_usd >= k.cap_usd);
+  }
+
+  cost(a: AiApp): string {
+    return costSentence(a.services.map(s => s.gpu));
+  }
+
+  /** Erreur de la dernière construction ou du dernier arrêt, lisible. */
+  activationError(a: AiApp): CardError | null {
+    const code = a.activation?.error_code;
+    return a.activation?.state === 'error' || code ? cardError(code) : null;
+  }
+
+  /** L'erreur de la dernière action dans la page, sinon celle de l'activation. */
+  shownError(a: AiApp): CardError | null {
+    return this.cardErrors()[a.app] || this.activationError(a);
+  }
+
+  step(step: string | null): string {
+    return stepLabel(step);
+  }
+
+  /** App du lien profond `?app=`, si elle a déclaré son IA. */
+  focused(): AiApp | undefined {
+    const app = this.focusApp();
+    return app ? this.apps().find(a => a.app === app) : undefined;
+  }
+
+  /**
+   * Bandeau du lien profond (§ 9.1 point 3) : rien si l'IA est déjà prête et à jour ;
+   * sinon une phrase selon l'état.
+   */
+  focusBanner(): string | null {
+    const a = this.focused();
+    if (!a) return null;
+    const s = a.activation?.state;
+    const t = a.title;
+    if (s === 'ready' && !this.isOutdated(a)) return null;
+    if (s === 'building') return `L'IA de l'application « ${t} » est en cours de construction : suivez-la ci-dessous.`;
+    if (s === 'stopping') return `L'IA de l'application « ${t} » est en cours d'arrêt : attendez la fin ci-dessous, puis réactivez-la.`;
+    if (this.isOutdated(a)) return `L'IA de l'application « ${t} » doit être mise à jour : cliquez « Mettre à jour » ci-dessous.`;
+    if (s === 'error') return `La construction de l'IA de l'application « ${t} » a échoué : voyez l'erreur et relancez ci-dessous.`;
+    return `L'application « ${t} » a besoin de l'IA : activez-la ci-dessous.`;
   }
 
   private reload(): void {
@@ -143,8 +228,14 @@ export class AiComponent implements OnInit {
       || (!!job && (job.state === 'queued' || job.state === 'running'));
   }
 
+  /** « Activer » est proposé (il peut rester désactivé : voir `activateBlocked`). */
   canActivate(a: AiApp): boolean {
     return !this.inTransition(a) && (!a.activation || a.activation.state === 'error');
+  }
+
+  /** Activer / mettre à jour n'a pas de sens sans jeton de compte : bouton désactivé + renvoi. */
+  activateBlocked(a: AiApp): boolean {
+    return this.missingKey(a);
   }
 
   canUpdate(a: AiApp): boolean {
@@ -168,10 +259,12 @@ export class AiComponent implements OnInit {
       next: (res) => {
         this.done(a.app);
         if (res.state === 'ready') {
-          this.notice.set(`L'IA de ${a.app} est déjà prête.`);
+          this.notice.set(`L'IA de « ${a.title} » est déjà prête.`);
           this.reload();
         } else {
-          this.notice.set(`Construction de l'IA de ${a.app} lancée.`);
+          this.notice.set(
+            `Construction de l'IA de « ${a.title} » lancée dans votre compte Modal : quelques minutes, `
+            + 'suivi dans sa carte. Vous pouvez quitter la page.');
           this.followJob(a.app);
           this.reload();
         }
@@ -182,9 +275,9 @@ export class AiComponent implements OnInit {
 
   deactivate(a: AiApp): void {
     if (!confirm(
-      `Désactiver l'IA de ${a.app} ?\n\n`
+      `Désactiver l'IA de « ${a.title} » ?\n\n`
       + "L'application s'arrête dans votre compte Modal et sa clé est effacée : "
-      + `${a.app} ne pourra plus utiliser l'IA en votre nom. L'environnement et `
+      + `« ${a.title} » ne pourra plus utiliser l'IA en votre nom. L'environnement et `
       + 'le cache des modèles sont gardés, pour une réactivation plus rapide.',
     )) return;
 
@@ -193,10 +286,10 @@ export class AiComponent implements OnInit {
       next: (res) => {
         this.done(a.app);
         if (res && res.job_id) {
-          this.notice.set(`Arrêt de l'IA de ${a.app} lancé.`);
+          this.notice.set(`Arrêt de l'IA de « ${a.title} » lancé.`);
           this.followJob(a.app);
         } else {
-          this.notice.set(`L'IA de ${a.app} est désactivée.`);
+          this.notice.set(`L'IA de « ${a.title} » est désactivée.`);
         }
         this.reload();
       },
@@ -206,7 +299,7 @@ export class AiComponent implements OnInit {
 
   rotate(a: AiApp): void {
     if (!confirm(
-      `Changer la clé de ${a.app} ?\n\n`
+      `Changer la clé de « ${a.title} » ?\n\n`
       + "L'ancienne clé est supprimée chez Modal : l'application obtiendra la "
       + 'nouvelle à son prochain appel.',
     )) return;
@@ -215,7 +308,7 @@ export class AiComponent implements OnInit {
     this.api.rotateAi(a.app).subscribe({
       next: (res) => {
         this.done(a.app);
-        this.notice.set(`Nouvelle clé pour ${a.app} : ${res.key_id}.`);
+        this.notice.set(`Nouvelle clé pour « ${a.title} » : ${res.key_id}.`);
         this.reload();
       },
       error: (err) => { this.done(a.app); this.fail(a.app, err); },
@@ -233,9 +326,7 @@ export class AiComponent implements OnInit {
       next: (job) => {
         this.jobs.update(m => ({ ...m, [app]: job }));
         if (job.state === 'failed') {
-          this.setCardError(app, {
-            message: `L'opération a échoué${job.error_code ? ` (${job.error_code})` : ''}.`,
-          });
+          this.setCardError(app, cardError(job.error_code));
         }
       },
       error: () => {
@@ -247,6 +338,7 @@ export class AiComponent implements OnInit {
       complete: () => {
         this.polls.delete(app);
         this.reload();
+        this.loadKeys();  // un job peut avoir relevé la consommation
       },
     });
     this.polls.set(app, sub);
@@ -285,29 +377,15 @@ export class AiComponent implements OnInit {
 
   private fail(app: string, err: { status?: number; error?: unknown }): void {
     const body = (err.error && typeof err.error === 'object' ? err.error : {}) as HubError;
-    let e: CardError;
-    switch (body.code) {
-      case 'not_configured':
-        e = { message: "Enregistrez d'abord votre jeton Modal.", keysLink: true };
-        break;
-      case 'budget_reached': {
-        const cost = body.cost_month_usd != null ? body.cost_month_usd.toFixed(2) : '?';
-        e = { message: `Crédit Modal du mois presque épuisé (${cost} $ / ${body.cap_usd ?? '?'} $).` };
-        break;
-      }
-      case 'busy':
-        e = { message: body.detail ?? 'Une opération est déjà en cours pour votre compte : attendez qu\'elle se termine.' };
-        break;
-      case 'queue_full':
-        e = { message: 'File pleine, réessayez dans quelques minutes.' };
-        break;
-      case 'not_ready':
-        e = { message: body.detail ?? "L'IA de cette application n'est pas prête." };
-        break;
-      default:
-        if (err.status === 404) e = { message: 'Application inconnue.' };
-        else e = { message: body.detail ?? `Erreur ${err.status || 'réseau'}.` };
+    let code = body.code ?? null;
+    if (!code && err.status === 404) code = 'not_found';
+    let e = cardError(code);
+    if (code === 'budget_reached' && body.cost_month_usd != null) {
+      e = cardError(code, `${e.text} (${body.cost_month_usd.toFixed(2)} $ / ${body.cap_usd ?? '?'} $)`);
+    } else if (!code) {
+      e = cardError(null, err.status ? `Erreur ${err.status}.` : 'Le lab ne répond pas (réseau).');
     }
+    if (code === 'not_configured') this.loadKeys();
     this.setCardError(app, e);
   }
 }

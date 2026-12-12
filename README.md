@@ -616,10 +616,42 @@ son exécuteur interne `oauth-hub-modal` (en mémoire, `modal/README.md`). Forme
 | `POST` | `/api/ai/<app>/key` | frontend de `<app>` (pour soi) ; compte de service de `<app>` (`on_behalf_of`) | **La clé** (`Cache-Control: no-store`) |
 
 Apps déclarées : `OAUTH_HUB_AI_APPS` (`.env`). Leur compte de service et leur frontend n'ouvrent que ces
-routes-là, pour leur app (`permissions.LabUserOnly` sur tout le reste). Au-delà de
-`OAUTH_HUB_MODAL_CAP_USD` (28 $ par défaut) de consommation mesurée dans le mois, plus aucune clé
-n'est remise. La vraie garantie reste la **limite de dépense à 0 $** que chaque titulaire règle dans
-son tableau de bord Modal.
+routes-là, pour leur app (`permissions.LabUserOnly` sur tout le reste). Dès que la consommation
+mesurée dans le mois **atteint** `OAUTH_HUB_MODAL_CAP_USD` (28 $ par défaut ; seuil `>=`), **ni clé
+remise ni activation** (409 `budget_reached`) jusqu'au mois suivant. La vraie garantie reste la
+**limite de dépense** que chaque titulaire règle lui-même dans Modal (Settings → Usage & Billing), la
+plus basse possible — 0 $ si Modal l'accepte (la documentation de Modal ne le garantit pas).
+
+**`lab-ai.json`** (corps de `PUT /api/ai/apps/<app>/`) : `{"version": 1, "provider": "modal",
+"title"?: "<nom lisible>", "services": [{"name", "kind", "model"}]}` — 1 à 3 services, `model` pris
+dans `modal/catalogue.json`, rien d'autre. `title` (contrat v7, facultatif) : 1 à 60 caractères, sans
+`<` ni `>` ; rendu par `GET /api/ai/` (repli : l'identifiant de l'app) et affiché par l'interface à la
+place du slug. Il **n'entre pas dans l'empreinte** (`sha256`) : ajouter ou changer un titre ne rend
+aucune activation `outdated`. **Ordre de déploiement : oauth-hub avant toute app qui envoie `title`**
+(une version antérieure refuse le champ, 400, et garderait l'ancienne définition).
+
+#### Pour un utilisateur : mettre en route l'IA
+
+Les pages « Mes clés » et « Mes IA » le disent pas à pas :
+
+1. un compte sur modal.com, offre **Starter** (0 $/mois, 30 $ de calcul offerts chaque mois) —
+   de préférence un espace Modal réservé au lab ;
+2. dans Modal, Settings → Usage & Billing : la limite de dépense la plus basse possible ;
+3. dans Modal, Settings → API Tokens : un jeton, **de préférence à durée limitée** (Token ID `ak-…`,
+   Token Secret `as-…`, affiché une seule fois) ;
+4. le coller dans « Mes clés » (vérifié chez Modal avant d'être gardé) ;
+5. activer chaque app dans « Mes IA » (construction de quelques minutes ; ensuite ≈ 0,74 $/h
+   d'usage effectif par modèle sur GPU L4, arrêt après 2 min sans appel — prix relevé le 2026-12-12,
+   une seule copie dans `frontend/src/app/pages/ia-textes.ts`).
+
+**Portée réelle du jeton** : Modal ne permet pas de restreindre un jeton de compte ; il agit avec tous
+les droits du titulaire sur tout son espace Modal. oauth-hub ne s'en sert que pour créer, mettre à jour
+et arrêter les environnements `lab-<app>` et lire la consommation. Ce qui limite le risque : un espace
+réservé au lab, un jeton à durée limitée, la limite de dépense.
+
+Chaque `error_code` d'une construction (`modal/runner/ops.py`) ou d'une route (`api/views_ai.py`) a
+une phrase et un geste dans l'interface (`ERROR_MESSAGES`, `frontend/src/app/pages/ia-textes.ts`) ;
+le code brut est affiché en petit à la suite. Un nouveau code doit y être ajouté.
 
 La documentation interactive (`/api/docs/`, `/api/schema/`) n'existe qu'en `DEBUG`
 (`backend/config/urls.py:28`) : en service, elle répond 404.
@@ -717,6 +749,12 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 | `OAUTH_HUB_ALLOWED_RETURN_HOSTS` | Hôtes acceptés dans `return_url`. La boucle locale est toujours acceptée en plus. |
 | `OAUTH_HUB_BACKEND_PUBLIC_URL` | Base de l'URI de rappel. Déduite de `DOMAIN`, à ne surcharger que pour un déploiement atypique. |
 | `OAUTH_HUB_FRONTEND_PUBLIC_URL` | Adresse publique de l'interface (`backend/config/settings.py:127`). Déduite de `DOMAIN` comme la précédente. |
+| `OAUTH_HUB_AI_APPS` | Apps à IA : `<service_client>:<app>:<frontend_client>[,…]` (ex. `craft-lab-admin:craft-lab:craft-lab`, `lab-admin-admin:lab-workspace:lab-admin`). Sans ligne, `enregistrer_ia` et la remise de clé d'une app prennent 403. |
+| `OAUTH_HUB_RUNNER_KEY` | Clé partagée backend ↔ exécuteur `oauth-hub-modal` (en-tête `X-Runner-Key`), ≥ 32 caractères, sinon l'exécuteur refuse de démarrer. |
+| `OAUTH_HUB_MODAL_CAP_USD` | Seuil de consommation du mois (défaut 28) : atteint (`>=`), ni clé remise ni activation. |
+| `OAUTH_HUB_MODAL_CREDIT_USD` | Crédit mensuel affiché dans « Mes clés » (défaut 30, offre Starter). Affichage seulement. |
+| `OAUTH_HUB_MODAL_RUNNER_URL` | Adresse interne de l'exécuteur (défaut `http://oauth-hub-modal:8080`). |
+| `OAUTH_HUB_MODAL_CATALOGUE` | Chemin du catalogue dans l'image du backend (défaut `/srv/modal/catalogue.json`). |
 
 ### Dépannage
 
@@ -731,11 +769,20 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 
 ### Tests
 
-Tests backend (≈ 98 au dernier passage, 2026-11-01 ; tout appel sortant est simulé). Le rôle `lab`
-ne peut pas créer de base de test : depuis la racine du dépôt du lab,
+Tests backend (187 au 2026-12-12, contrat modal-ia v7 ; tout appel sortant est simulé, l'exécuteur
+compris). Le rôle `lab` ne peut pas créer de base de test : depuis la racine du dépôt du lab,
 
 ```bash
 bash chantiers/tests/essai.sh oauth-hub
+# code d'un clone de travail :
+ESSAI_SRC=~/lab-work/host/oauth-hub bash chantiers/tests/essai.sh oauth-hub
+```
+
+Tests de l'exécuteur (55 au 2026-12-12 ; faux `modal` en tête du `PATH`, aucun appel à Modal),
+depuis ce dépôt :
+
+```bash
+cd modal && python3 -m unittest discover -s runner/tests -t .
 ```
 
 Test de cloisonnement en navigateur réel (le moteur le joue après chaque déploiement ; à la main) :

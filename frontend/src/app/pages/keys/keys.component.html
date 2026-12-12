@@ -3,9 +3,10 @@
   <header class="intro">
     <h2>Mes clés</h2>
     <p>
-      Le jeton de <strong>votre</strong> compte chez le fournisseur d'IA. Le lab
-      s'en sert pour créer, dans ce compte, l'environnement de chaque application
-      que vous activez depuis « Mes IA ». Il est vérifié chez le fournisseur,
+      L'IA des applications du lab tourne dans <strong>votre</strong> compte Modal, sur
+      <strong>votre</strong> crédit. Cette page reçoit le jeton de ce compte : le lab s'en sert
+      pour créer, dans ce compte, l'IA de chaque application que vous activez ensuite dans
+      <a routerLink="/ai" class="link-inline">« Mes IA »</a>. Le jeton est vérifié chez Modal,
       chiffré, et n'est jamais réaffiché.
     </p>
   </header>
@@ -28,16 +29,69 @@
   } @else {
 
     @for (p of providers(); track p.provider) {
+
+      @if (hasModalGuide(p)) {
+        <!-- Pas-à-pas : de rien à une IA activée (contrat modal-ia v7, § 9.1 point 1). -->
+        <section class="card" aria-labelledby="guide-titre">
+          <h3 id="guide-titre">Mettre en route l'IA, pas à pas</h3>
+          <ol class="steps">
+            <li>
+              <strong>Créer un compte sur Modal</strong>,
+              <a [href]="links.signup" target="_blank" rel="noopener noreferrer">modal.com</a>,
+              offre <strong>Starter</strong> : 0 $ par mois, avec {{ p.credit_usd }} $ de calcul offerts
+              chaque mois (<a [href]="links.pricing" target="_blank" rel="noopener noreferrer">tarifs</a>).
+              Conseillé : un espace Modal réservé au lab.
+            </li>
+            <li>
+              <strong>Plafonner la dépense.</strong> Dans Modal, <em>Settings → Usage &amp; Billing</em>
+              (<a [href]="links.usage" target="_blank" rel="noopener noreferrer">modal.com/settings/usage</a>),
+              réglez la limite de dépense <strong>la plus basse possible — 0 $ si Modal l'accepte</strong> —
+              pour que rien ne soit facturé au-delà du crédit offert. Ce réglage se fait chez Modal :
+              le lab ne peut pas le poser à votre place.
+            </li>
+            <li>
+              <strong>Créer un jeton.</strong> Dans Modal, <em>Settings → API Tokens</em>
+              (<a [href]="links.tokens" target="_blank" rel="noopener noreferrer">modal.com/settings/tokens</a>),
+              créez un jeton, <strong>de préférence à durée limitée</strong>. Copiez le
+              <strong>Token ID</strong> (<code>ak-…</code>) et le <strong>Token Secret</strong>
+              (<code>as-…</code>) : le secret ne s'affiche qu'une fois.
+            </li>
+            <li>
+              <strong>Le coller ici</strong>, dans le formulaire ci-dessous.
+              @if (p.credential.configured) { <span class="badge badge-ok">Fait</span> }
+            </li>
+            <li>
+              <strong>Activer l'IA de chaque application</strong> qui en a besoin, dans
+              <a routerLink="/ai" class="link-inline">« Mes IA »</a>.
+            </li>
+          </ol>
+
+          <!-- Portée du jeton, sans l'enjoliver (§ 9.1 point 2). -->
+          <div class="reminder" role="note">
+            <p>
+              <strong>Ce que ce jeton permet.</strong> Modal ne permet pas de restreindre un jeton de
+              compte : il agit avec tous vos droits sur tout votre espace Modal. Le lab ne s'en sert
+              que pour créer, mettre à jour et arrêter les environnements <code>lab-&lt;app&gt;</code>
+              et lire votre consommation.
+            </p>
+            <p>
+              <strong>Pour limiter le risque :</strong> un espace Modal réservé au lab, un jeton à
+              durée limitée (à remplacer ici quand il expire), et la limite de dépense de l'étape 2.
+            </p>
+          </div>
+        </section>
+      }
+
       <section class="card">
         <div class="card-head">
           <div class="title-block">
-            <h3>{{ p.display_name }}</h3>
+            <h3>Jeton {{ p.display_name }}</h3>
           </div>
           <div class="status-block">
             @if (p.credential.configured) {
-              <span class="badge badge-ok">Configuré</span>
+              <span class="badge badge-ok">Enregistré</span>
             } @else {
-              <span class="badge badge-off">Non configuré</span>
+              <span class="badge badge-off">Aucun jeton</span>
             }
           </div>
         </div>
@@ -45,14 +99,15 @@
         @if (p.credential.configured) {
           <p class="meta">
             @if (p.credential.label) { « {{ p.credential.label }} » — }
-            enregistré le {{ p.credential.updated_at | date:'dd/MM/yyyy HH:mm' }}
+            enregistré le {{ p.credential.updated_at | date:'dd/MM/yyyy HH:mm' }}.
+            Un jeton à durée limitée se remplace ici avant son expiration.
           </p>
         }
 
         <!-- Consommation du mois -->
         <div class="usage">
           <div class="usage-line">
-            <span>Consommation du mois</span>
+            <span>Consommation du mois (tout votre compte {{ p.display_name }})</span>
             @if (p.cost_month_usd !== null) {
               <strong>{{ p.cost_month_usd | number:'1.2-2' }} $ / {{ p.credit_usd }} $</strong>
             } @else {
@@ -67,32 +122,18 @@
             <div class="bar-cap" [style.left.%]="capPct(p)" [title]="'Seuil du lab : ' + p.cap_usd + ' $'"></div>
           </div>
           <p class="meta">
-            Seuil du lab : {{ p.cap_usd }} $ (repère sur la barre).
-            @if (p.cost_at) { Relevé le {{ p.cost_at | date:'dd/MM/yyyy HH:mm' }}. }
+            Seuil du lab : {{ p.cap_usd }} $ (repère sur la barre). Dès que la consommation l'atteint,
+            le lab ne remet plus de clé à vos applications et n'active plus rien, jusqu'au mois prochain.
+            Relevée au plus une fois par heure.
+            @if (p.cost_at) { Dernier relevé le {{ p.cost_at | date:'dd/MM/yyyy HH:mm' }}. }
           </p>
           @if (overCap(p)) {
             <div class="banner banner-warn" role="status">
-              Seuil de {{ p.cap_usd }} $ atteint : le lab ne remet plus de clé à vos
-              applications jusqu'au mois prochain.
+              Crédit {{ p.display_name }} du mois presque épuisé ({{ p.cap_usd }} $ atteints) :
+              l'IA de vos applications reprend le mois prochain.
             </div>
           }
         </div>
-
-        @if (p.credit_usd !== null) {
-          <div class="reminder">
-            <p>
-              <strong>À faire une fois :</strong> dans le tableau de bord {{ p.display_name }}
-              (Settings → Usage/Billing), réglez la <strong>limite de dépense à 0 $</strong> :
-              {{ p.display_name }} arrête alors tout ce qui dépasserait les {{ p.credit_usd }} $ de crédit
-              gratuit. Au-delà de {{ p.cap_usd }} $, le lab ne remet plus de clé.
-            </p>
-            <p>
-              Créer un jeton : <a href="https://modal.com/settings/tokens" target="_blank"
-              rel="noopener noreferrer">modal.com/settings/tokens</a> — un jeton de
-              <strong>compte</strong> (identifiant <code>ak-…</code>, secret <code>as-…</code>).
-            </p>
-          </div>
-        }
 
         @if (cardError()[p.provider]; as msg) {
           <div class="banner banner-error" role="alert">
@@ -106,7 +147,7 @@
           @for (f of p.credential_fields; track f) {
             <div class="field">
               <label [for]="'k-' + p.provider + '-' + f">{{ fieldLabel(f) }}</label>
-              <input [id]="'k-' + p.provider + '-' + f" [name]="f" type="password"
+              <input [id]="'k-' + p.provider + '-' + f" [name]="f" [type]="fieldType(f)"
                      autocomplete="off" spellcheck="false"
                      [(ngModel)]="drafts[p.provider][f]"
                      [disabled]="saving() === p.provider" />
@@ -119,7 +160,7 @@
           <div class="field">
             <label [for]="'k-' + p.provider + '-label'">Libellé (facultatif)</label>
             <input [id]="'k-' + p.provider + '-label'" name="label" type="text"
-                   autocomplete="off" placeholder="ex. compte perso"
+                   autocomplete="off" placeholder="ex. espace lab, expire en mars"
                    [(ngModel)]="drafts[p.provider]['label']"
                    [disabled]="saving() === p.provider" />
             @if (fieldError()[p.provider]?.['label']; as lmsg) {
@@ -143,6 +184,7 @@
             @if (p.credential.configured) {
               <button type="button" class="btn btn-ghost btn-danger"
                       [disabled]="saving() !== ''" (click)="remove(p)">Retirer</button>
+              <a routerLink="/ai" class="btn btn-next">Étape suivante : « Mes IA » →</a>
             }
           </div>
         </form>

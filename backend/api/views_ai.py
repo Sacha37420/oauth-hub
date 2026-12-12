@@ -353,6 +353,8 @@ class AiListView(APIView):
                 provider=provider, app=definition.app, owner_sub=request.user.sub).first())
             out.append({
                 'app': definition.app,
+                # I1.4 v7 : nom lisible déclaré par l'app, sinon son identifiant.
+                'title': definition.definition.get('title') or definition.app,
                 'provider': provider.pk,
                 'services': [{
                     'name': s['name'], 'kind': s['kind'], 'model': s['model'],

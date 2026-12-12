@@ -18,6 +18,10 @@ from django.conf import settings
 
 SERVICE_RE = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 KINDS = ('chat', 'ocr', 'image')
+TITLE_MAX = 60
+# Nom lisible de l'app (I1.4 v7) : affiché par l'interface, jamais interprété. `<`, `>` et les
+# caractères de contrôle sont refusés (défense en profondeur : Angular échappe déjà tout).
+TITLE_FORBIDDEN = re.compile(r'[<>\x00-\x1f\x7f]')
 
 
 class InvalidDefinition(Exception):
@@ -46,8 +50,16 @@ def canonical(definition: dict) -> str:
     return json.dumps(definition, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 
 
+def deployable(definition: dict) -> dict:
+    """La partie d'une définition qui décide d'un déploiement : tout sauf `title` (I1.4 v7)."""
+    return {k: v for k, v in definition.items() if k != 'title'}
+
+
 def sha256(definition: dict) -> str:
-    return hashlib.sha256(canonical(definition).encode()).hexdigest()
+    """Empreinte de ce qui est déployé. `title` n'y entre pas : renommer une app ne rend pas ses
+    activations `outdated` (aucun redéploiement à payer pour un libellé), et une définition v6
+    garde exactement la même empreinte quand l'app ajoute `title`."""
+    return hashlib.sha256(canonical(deployable(definition)).encode()).hexdigest()
 
 
 def validate(body, provider_slugs: set[str], models_for) -> dict:
@@ -58,9 +70,17 @@ def validate(body, provider_slugs: set[str], models_for) -> dict:
     """
     if not isinstance(body, dict):
         raise InvalidDefinition('body', "La définition doit être un objet JSON.")
-    unknown = set(body) - {'version', 'provider', 'services'}
+    unknown = set(body) - {'version', 'provider', 'title', 'services'}
     if unknown:
         raise InvalidDefinition(sorted(unknown)[0], "Champ inconnu.")
+    title = None
+    if 'title' in body:
+        title = body['title']
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > TITLE_MAX \
+                or TITLE_FORBIDDEN.search(title):
+            raise InvalidDefinition(
+                'title', f"Nom lisible de 1 à {TITLE_MAX} caractères, sans < ni >.")
+        title = title.strip()
     version = body.get('version')
     if version != 1 or isinstance(version, bool):
         raise InvalidDefinition('version', "Seule la version 1 est prise en charge.")
@@ -94,4 +114,7 @@ def validate(body, provider_slugs: set[str], models_for) -> dict:
         if entry.get('kind') != kind:
             raise InvalidDefinition(f'{where}.kind', "Ce modèle n'est pas de ce type.")
         out.append({'name': name, 'kind': kind, 'model': model})
-    return {'version': 1, 'provider': provider, 'services': out}
+    normalized = {'version': 1, 'provider': provider, 'services': out}
+    if title is not None:
+        normalized['title'] = title
+    return normalized
