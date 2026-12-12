@@ -215,6 +215,14 @@ class KeycloakJWTAuthentication(BaseAuthentication):
                 "stable, impossible de rattacher un jeton amont à une personne."
             )
 
+        if not claims.get('sub'):
+            # Clés de compte et activations d'IA sont rattachées au `sub` : sans
+            # lui, tous les jetons concernés partageraient la même ligne (`''`).
+            raise AuthenticationFailed(
+                "Le token ne contient pas de claim 'sub' (portée « basic » du "
+                "client Keycloak) : identité immuable introuvable."
+            )
+
         user = KeycloakUser(claims)
         user.is_trusted_client = trusted
         user.ai_frontend_apps = ai_frontend_apps

@@ -125,6 +125,10 @@ def _post_token(provider: Provider, data: dict) -> TokenResponse:
             data=data,
             headers={'Accept': 'application/json'},
             timeout=HTTP_TIMEOUT,
+            # `token_url` est éditable : une redirection (307/308 renvoie le corps,
+            # `client_secret` compris) ne doit mener nulle part, surtout pas vers
+            # une adresse interne. Un 3xx finit en « Réponse illisible ».
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
         # Message fixe : le texte d'une exception `requests` porte l'URL
@@ -201,6 +205,7 @@ def fetch_account_label(provider: Provider, access_token: str) -> str:
                 'Accept': 'application/json',
             },
             timeout=HTTP_TIMEOUT,
+            allow_redirects=False,
         )
         response.raise_for_status()
         payload = response.json()
