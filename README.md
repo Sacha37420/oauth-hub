@@ -748,7 +748,7 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 | `KEYCLOAK_TRUSTED_CLIENTS` | **Graine initiale seulement, plus lue à l'exécution** — les apps autorisées se tiennent dans la page « Apps autorisées ». |
 | `OAUTH_HUB_ALLOWED_RETURN_HOSTS` | Hôtes acceptés dans `return_url`. La boucle locale est toujours acceptée en plus. |
 | `OAUTH_HUB_BACKEND_PUBLIC_URL` | Base de l'URI de rappel. Déduite de `DOMAIN`, à ne surcharger que pour un déploiement atypique. |
-| `OAUTH_HUB_FRONTEND_PUBLIC_URL` | Adresse publique de l'interface (`backend/config/settings.py:127`). Déduite de `DOMAIN` comme la précédente. |
+| `OAUTH_HUB_FRONTEND_PUBLIC_URL` | Adresse publique de l'interface (`backend/config/settings.py:162`). Déduite de `DOMAIN` comme la précédente. |
 | `OAUTH_HUB_AI_APPS` | Apps à IA : `<service_client>:<app>:<frontend_client>[,…]` (ex. `craft-lab-admin:craft-lab:craft-lab`, `lab-admin-admin:lab-workspace:lab-admin`). Sans ligne, `enregistrer_ia` et la remise de clé d'une app prennent 403. |
 | `OAUTH_HUB_RUNNER_KEY` | Clé partagée backend ↔ exécuteur `oauth-hub-modal` (en-tête `X-Runner-Key`), ≥ 32 caractères, sinon l'exécuteur refuse de démarrer. |
 | `OAUTH_HUB_MODAL_CAP_USD` | Seuil de consommation du mois (défaut 28) : atteint (`>=`), ni clé remise ni activation. |
@@ -769,7 +769,7 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 
 ### Tests
 
-Tests backend (189 au 2026-12-12, contrat modal-ia v7.1 ; tout appel sortant est simulé, l'exécuteur
+Tests backend (196 au 2026-12-13, contrat modal-ia v7.1 ; tout appel sortant est simulé, l'exécuteur
 compris). Le rôle `lab` ne peut pas créer de base de test : depuis la racine du dépôt du lab,
 
 ```bash
