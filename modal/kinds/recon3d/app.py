@@ -128,15 +128,25 @@ _BUILD_CGAL = (
 )
 _CLONE_VCG = "git clone --depth 1 https://github.com/cdcseacave/VCG.git /opt/vcglib"
 # Correctif formatTime (abort sous _FORTIFY_SOURCE=2), cf. Dockerfile d'atelier-3d.
+# Pilote CUDA : le build Modal n'a pas de GPU, donc pas de libcuda.so ; FindCUDA laisse
+# CUDA_CUDA_LIBRARY à NOTFOUND et la génération échoue (libs/MVS le lie). On désigne le stub de
+# l'image devel (SONAME libcuda.so.1, résolu au run par le pilote de Modal). Lien par chemin complet :
+# aucun LIBRARY_PATH nécessaire. `cmake --install` remplace le RPATH de l'arbre de build par
+# CMAKE_INSTALL_RPATH (vide ; OpenMVS v2.3.0 n'en pose aucun) : les binaires installés ne pointent pas
+# vers stubs/ — vérifié ci-dessous, la construction échoue sinon.
 _BUILD_OPENMVS = (
     f"git clone --branch {LAB['LAB_OPENMVS']} --depth 1 https://github.com/cdcseacave/openMVS.git /opt/openMVS"
     " && sed -i 's/_sntprintf(buf+len, 128,/_sntprintf(buf+len, 128-len,/g' /opt/openMVS/libs/Common/Util.h"
     " && cmake -S /opt/openMVS -B /opt/openMVS/build -DCMAKE_BUILD_TYPE=Release -DVCG_ROOT=/opt/vcglib"
     " -DOpenMVS_USE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DOpenMVS_BUILD_VIEWER=OFF"
+    " -DCUDA_CUDA_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
     " -DOpenMVS_USE_BREAKPAD=OFF -DOpenMVS_USE_PYTHON=OFF -DOpenMVS_ENABLE_TESTS=OFF"
     " -DCMAKE_INSTALL_PREFIX=/usr/local"
     " && cmake --build /opt/openMVS/build -j\"$(nproc)\""
-    " && cmake --install /opt/openMVS/build && rm -rf /opt/openMVS /opt/vcglib"
+    " && cmake --install /opt/openMVS/build"
+    " && for f in /usr/local/bin/OpenMVS/*; do if readelf -d \"$f\" 2>/dev/null | grep -q stubs;"
+    " then echo \"RPATH vers stubs/ dans $f\" >&2; exit 1; fi; done"
+    " && rm -rf /opt/openMVS /opt/vcglib"
 )
 BUILD_COMMANDS = (_APT_COLMAP, _BUILD_COLMAP, _APT_OPENMVS, _BUILD_EIGEN, _BUILD_CGAL, _CLONE_VCG,
                   _BUILD_OPENMVS)

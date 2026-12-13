@@ -294,6 +294,11 @@ class GabaritTests(unittest.TestCase):
         self.assertIn("--branch 3.11.1 --depth 1 https://github.com/colmap/colmap.git", cmds)
         self.assertIn("--branch v2.3.0 --depth 1 https://github.com/cdcseacave/openMVS.git", cmds)
         self.assertEqual(cmds.count("-DCMAKE_CUDA_ARCHITECTURES=89"), 2)
+        # Pilote CUDA absent au build : stub de l'image devel pour OpenMVS seulement.
+        stub = "-DCUDA_CUDA_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
+        steps = fn["image"].commands()
+        self.assertEqual([i for i, c in enumerate(steps) if stub in c], [len(steps) - 1])
+        self.assertIn("openMVS.git", steps[-1])
 
     def test_lab_hors_forme_refuse(self):
         env = lab_env()
