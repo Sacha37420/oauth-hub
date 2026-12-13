@@ -17,10 +17,44 @@ export const PRICING = {
   perHourUsd: { L4: 0.74 } as Record<string, number>,
   /** Arrêt d'un modèle après ce délai sans appel (`scaledown_window` des gabarits, en s). */
   idleStopS: 120,
+  /**
+   * Sorte `recon3d` (chantier atelier-3d-modal, relevé le 2026-12-13 sur la même page) : un calcul
+   * occupe un GPU L4 (0,000222 $/s, la plus haute des deux valeurs lues), 4 cœurs et 16 Gio
+   * (≈ 0,000062 $/s) ⇒ ≈ 1,02 $ par heure de calcul. Plafond d'un calcul : 2 h (gabarit).
+   */
+  recon3d: { perHourUsd: 1.02, maxHours: 2, buildMaxMin: 90 },
 };
 
-/** Une phrase de coût pour une carte de « Mes IA », d'après le GPU de chaque service. */
-export function costSentence(gpus: string[]): string {
+/** Ce dont la phrase de coût a besoin d'un service (`AiService`). */
+export interface CostService {
+  kind: string;
+  gpu: string;
+}
+
+const decimalFr = (n: number) => n.toFixed(2).replace('.', ',');
+
+/** Une phrase de coût pour une carte de « Mes IA », d'après la sorte et le GPU de chaque service. */
+export function costSentence(services: CostService[]): string {
+  const recon = services.filter(s => s.kind === 'recon3d');
+  const models = services.filter(s => s.kind !== 'recon3d');
+  const parts: string[] = [];
+  if (models.length > 0 || recon.length === 0) {
+    parts.push(modelsCost(models.map(s => s.gpu)));
+  }
+  if (recon.length > 0) {
+    const r = PRICING.recon3d;
+    parts.push(
+      `Reconstruction 3D : ≈ ${decimalFr(r.perHourUsd)} $ par heure de calcul (GPU L4, processeur `
+      + `et mémoire compris), facturée seulement pendant une reconstruction — ≈ `
+      + `${decimalFr(r.perHourUsd / 6)} $ pour 10 min, ${r.maxHours} h au plus par calcul. `
+      + `Rien n'est facturé au repos. La première construction compile COLMAP et OpenMVS : `
+      + `jusqu'à ${r.buildMaxMin} min, facturées une fois par activation et par mise à jour.`,
+    );
+  }
+  return parts.join(' ');
+}
+
+function modelsCost(gpus: string[]): string {
   const paid = gpus.filter(g => PRICING.perHourUsd[g] !== undefined);
   if (paid.length === 0) {
     return 'Coût : négligeable (modèles sur processeur, sans GPU).';
@@ -28,7 +62,7 @@ export function costSentence(gpus: string[]): string {
   const byGpu = new Map<string, number>();
   for (const g of paid) byGpu.set(g, (byGpu.get(g) ?? 0) + 1);
   const parts = [...byGpu].map(([g, n]) => {
-    const price = PRICING.perHourUsd[g].toFixed(2).replace('.', ',');
+    const price = decimalFr(PRICING.perHourUsd[g]);
     return `≈ ${price} $ par heure d'usage effectif pour ${n === 1 ? 'le modèle' : `chacun des ${n} modèles`} sur GPU ${g}`;
   });
   const idleMin = Math.round(PRICING.idleStopS / 60);
@@ -98,7 +132,8 @@ export const ERROR_MESSAGES: Record<string, ErrorMessage> = {
   },
   timeout: {
     text: 'Modal a mis trop de temps à répondre.',
-    action: 'Relancez : une première construction (téléchargement des modèles) peut être longue.',
+    action: 'Relancez : une première construction (téléchargement des modèles, ou compilation de la '
+      + 'reconstruction 3D, jusqu\'à 90 min) peut être longue.',
   },
   internal: {
     text: 'Erreur interne du service de déploiement du lab.',

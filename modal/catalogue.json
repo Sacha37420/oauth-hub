@@ -41,6 +41,15 @@
       "size_b": 3.5,
       "license": "sai-nc-community",
       "label": "SDXL Turbo — image en 1 à 4 étapes (icônes, vignettes)"
+    },
+    "colmap-openmvs-l4": {
+      "kind": "recon3d",
+      "gpu": "L4",
+      "cuda_base": "nvidia/cuda:12.6.3-devel-ubuntu24.04@sha256:392c0df7b577ecae17a17f6ba7f2009c217bb4422f8431c053ae9af61a8c148a",
+      "colmap": "3.11.1",
+      "openmvs": "v2.3.0",
+      "license": "bsd-3-clause (COLMAP), agpl-3.0 (OpenMVS)",
+      "label": "Reconstruction photo → maillage texturé (COLMAP + OpenMVS, GPU L4)"
     }
   }
 }

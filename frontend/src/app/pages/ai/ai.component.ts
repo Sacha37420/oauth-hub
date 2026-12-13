@@ -121,7 +121,7 @@ export class AiComponent implements OnInit {
   }
 
   cost(a: AiApp): string {
-    return costSentence(a.services.map(s => s.gpu));
+    return costSentence(a.services);
   }
 
   /** Erreur de la dernière construction ou du dernier arrêt, lisible. */
