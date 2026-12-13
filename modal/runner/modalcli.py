@@ -5,7 +5,7 @@ Règles (README « Règles de sûreté ») :
   PYTHONDONTWRITEBYTECODE, jeton du compte (MODAL_TOKEN_ID / MODAL_TOKEN_SECRET), variables LAB_*.
   Rien d'autre — en particulier jamais OAUTH_HUB_RUNNER_KEY ;
 - le jeton n'est jamais un argument ;
-- délai par commande (deploy 1200 s, autres 60 s) ; à l'échéance, tout le groupe de processus est tué ;
+- délai par commande (deploy 1200 s, 5400 s pour la sorte recon3d, autres 60 s) ; à l'échéance, tout le groupe de processus est tué ;
 - toute sortie est filtrée avant journal, et n'est jamais rendue par l'API (seul le code
   d'erreur l'est ; l'exécuteur lit la sortie pour en tirer un résultat).
 """
@@ -21,6 +21,9 @@ _PREFIXED = re.compile(r"\b(?:ak|as|wk|ws)-[A-Za-z0-9_]+")
 LOG_TAIL_LINES = 20
 
 DEPLOY_TIMEOUT_S = 1200
+# Délai de `modal deploy` propre à une sorte. `recon3d` compile COLMAP et OpenMVS avec CUDA dans le
+# build de l'image (contrat atelier-3d-modal v1, I2) : 5 400 s. Les autres sortes gardent 1 200 s.
+KIND_DEPLOY_TIMEOUTS_S = {"recon3d": 5400}
 DEFAULT_TIMEOUT_S = 60
 
 
@@ -134,13 +137,20 @@ class Settings:
 
     def __init__(self, *, root=None, modal_bin=None, python_bin=None, path=None,
                  deploy_timeout=DEPLOY_TIMEOUT_S, default_timeout=DEFAULT_TIMEOUT_S,
+                 kind_deploy_timeouts=None,
                  tmp_dir=None, finished_ttl=15 * 60, max_queued=4):
         self.root = root or os.environ.get("LAB_MODAL_ROOT", "/srv/modal")
         self.modal_bin = modal_bin or os.environ.get("LAB_MODAL_BIN", "modal")
         self.python_bin = python_bin or os.environ.get("LAB_MODAL_PYTHON", sys.executable)
         self.path = path or os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
         self.deploy_timeout = deploy_timeout
+        self.kind_deploy_timeouts = dict(KIND_DEPLOY_TIMEOUTS_S if kind_deploy_timeouts is None
+                                         else kind_deploy_timeouts)
         self.default_timeout = default_timeout
         self.tmp_dir = tmp_dir or "/tmp"
         self.finished_ttl = finished_ttl
         self.max_queued = max_queued
+
+    def deploy_timeout_for(self, kind):
+        """Délai de `modal deploy` pour un service de cette sorte."""
+        return self.kind_deploy_timeouts.get(kind, self.deploy_timeout)

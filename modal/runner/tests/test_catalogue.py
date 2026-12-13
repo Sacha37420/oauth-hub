@@ -20,9 +20,10 @@ class CatalogueTests(unittest.TestCase):
     def test_vrai_catalogue_valide(self):
         cat = load_catalogue(PATH)
         kinds = {m["kind"] for m in cat["models"].values()}
-        self.assertEqual(kinds, {"chat", "ocr", "image"})
+        self.assertEqual(kinds, {"chat", "ocr", "image", "recon3d"})
         for m in cat["models"].values():
-            self.assertLessEqual(m["size_b"], 8)
+            if m["kind"] != "recon3d":   # recon3d n'a pas de size_b (test_recon3d.py)
+                self.assertLessEqual(m["size_b"], 8)
 
     def _bad(self, mutate):
         data = copy.deepcopy(self.raw)

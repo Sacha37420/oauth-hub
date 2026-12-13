@@ -203,7 +203,8 @@ def op_build(ctx):
     for svc in services:
         ctx.step(f"deploy:{svc['name']}")
         app_file = os.path.join(kinds_dir, svc["kind"], "app.py")
-        res = ctx.modal(["deploy", "-e", env, app_file], timeout=ctx.settings.deploy_timeout,
+        res = ctx.modal(["deploy", "-e", env, app_file],
+                        timeout=ctx.settings.deploy_timeout_for(svc["kind"]),
                         extra_env=service_env(svc, ctx.catalogue))
         if not res.ok:
             _fail_for(res, "deploy_failed")

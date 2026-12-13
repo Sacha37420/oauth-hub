@@ -9,7 +9,7 @@ Ce fichier décrit le protocole interne exact ; le backend (`backend/api/runner.
 | Chemin | Rôle |
 |---|---|
 | `catalogue.json` | **Catalogue fermé** des modèles. Seule source de paramètres d'un déploiement. Copié dans l'image de l'exécuteur et dans celle du backend (`additional_contexts`). |
-| `kinds/{chat,ocr,image}/app.py` | Gabarits Modal. Seul code jamais déployé chez Modal. Paramétrés **uniquement** par des variables `LAB_*` que l'exécuteur calcule depuis le catalogue. |
+| `kinds/{chat,ocr,image,recon3d}/app.py` | Gabarits Modal. Seul code jamais déployé chez Modal. Paramétrés **uniquement** par des variables `LAB_*` que l'exécuteur calcule depuis le catalogue. |
 | `runner/` | L'exécuteur : serveur HTTP (bibliothèque standard seulement), file de jobs, appels à la CLI `modal` en sous-processus. |
 | `Dockerfile` | Image `oauth-hub-modal` (Python 3.12 + `modal` épinglé). |
 
@@ -24,6 +24,28 @@ Ce fichier décrit le protocole interne exact ; le backend (`backend/api/runner.
 ```
 `id` : `^[a-z0-9][a-z0-9.-]{0,62}$`. `size_b` ≤ 8. `tool_call_parser` obligatoire pour `chat`,
 `max_model_len` obligatoire pour `chat` et `ocr`. Aucun autre champ.
+
+### Sorte `recon3d` (chantier atelier-3d-modal, contrat v1, I1)
+
+Pas un modèle Hugging Face : une recette de calcul épinglée.
+```json
+{"kind": "recon3d", "gpu": "L4",
+ "cuda_base": "nvidia/cuda:<tag>@sha256:<64 hex>", "colmap": "3.11.1", "openmvs": "v2.3.0",
+ "license": "…", "label": "…"}
+```
+Exactement ces champs (`hf_repo`, `revision`, `size_b`, `tool_call_parser`, `max_model_len` refusés) ;
+`gpu` = `L4` ; `cuda_base` ~ `^nvidia/cuda:[0-9][0-9a-z.-]*@sha256:[0-9a-f]{64}$` ; `colmap` ~
+`^[0-9]+\.[0-9]+\.[0-9]+$` ; `openmvs` ~ `^v[0-9]+\.[0-9]+\.[0-9]+$`. Le backend applique la même
+règle au chargement (`backend/api/catalogue.py`) : une entrée hors forme n'est proposable à personne.
+
+### Variables `LAB_*` posées pour `modal deploy`
+
+| Sorte | Variables (et aucune autre) |
+|---|---|
+| `chat`, `ocr`, `image` | `LAB_SERVICE`, `LAB_MODEL_ID`, `LAB_HF_REPO`, `LAB_HF_REVISION`, `LAB_GPU`, `LAB_TOOL_CALL_PARSER`, `LAB_MAX_MODEL_LEN` |
+| `recon3d` | `LAB_SERVICE`, `LAB_MODEL_ID`, `LAB_GPU`, `LAB_CUDA_BASE`, `LAB_COLMAP`, `LAB_OPENMVS` |
+
+Chaque gabarit revalide ses variables et refuse de s'importer si l'une manque ou est hors forme.
 
 ## Définition d'une app (I1.4, reçue du backend)
 
@@ -88,7 +110,7 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
 |---|---|
 | check | `modal token info` (code 0 ⇒ jeton accepté) |
 | billing | `modal billing summary --json` → `metered_cost` |
-| build | `modal environment list --json` ; `modal environment create <env>` si absent ; pour chaque service `modal deploy -e <env> /srv/modal/kinds/<kind>/app.py` ; URL : `python /srv/modal/runner/geturl.py` (`modal.Server.from_name(<service>, "Server", environment_name=<env>).get_url()`) ; `modal workspace proxy-tokens create --name <env> --json` ; `modal workspace proxy-tokens allow <wk> <env>` ; ancienne clé : `modal workspace proxy-tokens delete <wk> -y` |
+| build | `modal environment list --json` ; `modal environment create <env>` si absent ; pour chaque service `modal deploy -e <env> /srv/modal/kinds/<kind>/app.py` (délai 1 200 s ; **5 400 s pour `recon3d`**, qui compile COLMAP et OpenMVS avec CUDA dans le build de l'image) ; URL : `python /srv/modal/runner/geturl.py` (`modal.Server.from_name(<service>, "Server", environment_name=<env>).get_url()`) ; `modal workspace proxy-tokens create --name <env> --json` ; `modal workspace proxy-tokens allow <wk> <env>` ; ancienne clé : `modal workspace proxy-tokens delete <wk> -y` |
 | rotate | `create`, `allow`, puis `delete` de l'ancienne |
 | destroy | `modal app stop <service> -e <env> -y` par service ; `proxy-tokens delete <wk> -y` |
 
@@ -105,7 +127,37 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
 - Gabarits : `min_containers=0`, `max_containers=1`, `scaledown_window=120`, GPU du catalogue,
   **jamais** `unauthenticated=True`.
 
+## Gabarit `recon3d` (API I3 du contrat atelier-3d-modal v1)
+
+Travail asynchrone : `POST /v1/jobs`, `PUT /v1/jobs/<id>/inputs/<nom>`, `POST /v1/jobs/<id>/start`,
+`GET /v1/jobs/<id>`, `GET /v1/jobs/<id>/outputs/<nom>`, `DELETE /v1/jobs/<id>`, `GET /v1/health`.
+Forme exacte de chaque réponse : docstring de `kinds/recon3d/app.py` et contrat. Choix d'implémentation :
+
+- **Serveur** `Server` (`@app.server`, CPU, image `debian_slim` + FastAPI/uvicorn épinglés) : ne
+  calcule rien ; photos et sorties par l'**API distante** du volume `lab-recon3d-work`
+  (`batch_upload`, `read_file` — envoi par morceaux —, `remove_file`), jamais monté : aucun
+  `reload()` concurrent d'une lecture. État dans le dictionnaire `lab-recon3d-jobs` (clé `<job_id>`) ;
+  identifiant du `FunctionCall` sous `call/<job_id>`, écrit par le serveur seul.
+- **Calcul** `reconstruct` (GPU L4, 4 cœurs, 16 Gio, 7 200 s, 1 conteneur au plus), lancé par
+  `spawn()` : image construite **dans le build** depuis `cuda_base` (recette de
+  `chantiers/atelier-3d-modal/lot0/Dockerfile.cuda`), volume monté sur `/work` (`reload()` au début,
+  `commit()` avant l'état `done`). Commandes exactes de `run_reconstruction` d'atelier-3d, SIFT sur
+  GPU ; modèle SfM retenu = le plus fourni, converti en TXT (`cameras.txt`, `images.txt`).
+- **Noms** : entrées `^[A-Za-z0-9_.-]{1,80}\.(jpg|jpeg|png)$` (contenu vérifié : signature JPEG/PNG
+  conforme au `Content-Type`) ; sorties sur liste fermée. Seuls ces noms sont copiés, dans les deux
+  sens ; un lien symbolique est ignoré.
+- **Calcul mort** (délai de 2 h, conteneur perdu) : constaté à la lecture de l'état
+  (`FunctionCall.get(timeout=0)`), le travail passe en `failed` (`"<étape> a échoué\n<raison>"`).
+- **Annulation** (`DELETE`, ménage des travaux de plus de 24 h) : `cancel(terminate_containers=True)`,
+  puis attente bornée à 60 s que l'appel ne soit plus en cours, puis suppression des fichiers et de
+  l'état ; `reconstruct` relit l'état avant chaque écriture et s'arrête s'il a disparu.
+
 ## Essais
 
 `python3 -m unittest discover -s modal/runner/tests -t modal` (bibliothèque standard, faux `modal`
-en tête du `PATH`, aucun appel réel à Modal).
+en tête du `PATH`, aucun appel réel à Modal). Les essais de l'API `recon3d` demandent FastAPI et
+httpx ; sans eux ils sont sautés. Pour les jouer, dans un conteneur jetable :
+```
+docker run --rm -v "$PWD/modal:/m:ro" -w /m -e PYTHONDONTWRITEBYTECODE=1 python:3.12-slim sh -c \
+  'pip install -q fastapi==0.115.6 uvicorn==0.34.0 httpx==0.28.1 && python -m unittest discover -s runner/tests -t .'
+```

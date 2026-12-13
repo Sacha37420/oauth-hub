@@ -12,11 +12,17 @@ SERVICE_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 HF_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
 REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 PARSER_RE = re.compile(r"^[a-z0-9_]{1,40}$")
+# Sorte `recon3d` (contrat atelier-3d-modal v1, I1) : image CUDA épinglée par empreinte, versions de
+# COLMAP et d'OpenMVS ; ni dépôt Hugging Face, ni taille de modèle.
+CUDA_BASE_RE = re.compile(r"^nvidia/cuda:[0-9][0-9a-z.-]*@sha256:[0-9a-f]{64}$")
+COLMAP_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+OPENMVS_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+RECON3D_FIELDS = {"kind", "gpu", "cuda_base", "colmap", "openmvs", "license", "label"}
 # `title` d'une définition (contrat I1.4 v7) : nom lisible, jamais utilisé pour déployer.
 TITLE_MAX = 60
 TITLE_FORBIDDEN = re.compile(r"[<>\x00-\x1f\x7f]")
 
-KINDS = ("chat", "ocr", "image")
+KINDS = ("chat", "ocr", "image", "recon3d")
 GPUS = ("L4", "cpu")
 BASE_FIELDS = {"kind", "gpu", "hf_repo", "revision", "size_b", "license", "label"}
 MAX_SIZE_B = 8
@@ -46,6 +52,9 @@ def validate_model(model_id, m):
     kind = m.get("kind")
     if kind not in KINDS:
         raise CatalogueError(f"{model_id} : kind invalide")
+    if kind == "recon3d":
+        _validate_recon3d(model_id, m)
+        return
     allowed = set(BASE_FIELDS)
     if kind == "chat":
         allowed |= {"tool_call_parser", "max_model_len"}
@@ -73,6 +82,19 @@ def validate_model(model_id, m):
         v = m["max_model_len"]
         if not isinstance(v, int) or isinstance(v, bool) or not (256 <= v <= 262144):
             raise CatalogueError(f"{model_id} : max_model_len invalide")
+
+
+def _validate_recon3d(model_id, m):
+    keys = set(m)
+    if keys != RECON3D_FIELDS:
+        raise CatalogueError(f"{model_id} : champs attendus {sorted(RECON3D_FIELDS)}")
+    if m["gpu"] != "L4":
+        raise CatalogueError(f"{model_id} : gpu doit être L4")
+    for field, rx in (("cuda_base", CUDA_BASE_RE), ("colmap", COLMAP_RE), ("openmvs", OPENMVS_RE)):
+        if not isinstance(m[field], str) or not rx.match(m[field]):
+            raise CatalogueError(f"{model_id} : {field} invalide")
+    if not _nonempty_str(m["license"], 80) or not _nonempty_str(m["label"], 200):
+        raise CatalogueError(f"{model_id} : license ou label invalide")
 
 
 def validate_catalogue(data):
@@ -136,6 +158,15 @@ def validate_definition(definition, catalogue):
 def service_env(service, catalogue):
     """Variables LAB_* posées pour `modal deploy` d'un service (seul paramétrage des gabarits)."""
     m = catalogue["models"][service["model"]]
+    if m["kind"] == "recon3d":   # I2 : exactement ces six variables
+        return {
+            "LAB_SERVICE": service["name"],
+            "LAB_MODEL_ID": service["model"],
+            "LAB_GPU": m["gpu"],
+            "LAB_CUDA_BASE": m["cuda_base"],
+            "LAB_COLMAP": m["colmap"],
+            "LAB_OPENMVS": m["openmvs"],
+        }
     return {
         "LAB_SERVICE": service["name"],
         "LAB_MODEL_ID": service["model"],

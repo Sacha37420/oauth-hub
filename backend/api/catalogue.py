@@ -17,7 +17,16 @@ import re
 from django.conf import settings
 
 SERVICE_RE = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
-KINDS = ('chat', 'ocr', 'image')
+KINDS = ('chat', 'ocr', 'image', 'recon3d')
+# Sorte `recon3d` (contrat atelier-3d-modal v1, I1) : validée ici comme dans l'exécuteur
+# (`modal/runner/catalogue.py`). Une entrée hors forme est écartée au chargement : aucune définition
+# ne peut la choisir (« Modèle hors catalogue »). Les autres sortes sont chargées comme avant.
+RECON3D_FIELDS = {'kind', 'gpu', 'cuda_base', 'colmap', 'openmvs', 'license', 'label'}
+RECON3D_FORMS = {
+    'cuda_base': re.compile(r'^nvidia/cuda:[0-9][0-9a-z.-]*@sha256:[0-9a-f]{64}$'),
+    'colmap': re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+$'),
+    'openmvs': re.compile(r'^v[0-9]+\.[0-9]+\.[0-9]+$'),
+}
 TITLE_MAX = 60
 # Nom lisible de l'app (I1.4 v7) : affiché par l'interface, jamais interprété. `<`, `>` et les
 # caractères de contrôle sont refusés (défense en profondeur : Angular échappe déjà tout).
@@ -29,6 +38,19 @@ class InvalidDefinition(Exception):
         super().__init__(field)
         self.field = field
         self.detail = detail
+
+
+def recon3d_entry_ok(entry) -> bool:
+    """Entrée `recon3d` conforme à I1 : exactement ses champs, GPU L4, formes épinglées."""
+    if not isinstance(entry, dict) or set(entry) != RECON3D_FIELDS or entry.get('kind') != 'recon3d':
+        return False
+    if entry['gpu'] != 'L4':
+        return False
+    for field, rx in RECON3D_FORMS.items():
+        if not isinstance(entry[field], str) or not rx.match(entry[field]):
+            return False
+    return all(isinstance(entry[f], str) and entry[f].strip() and len(entry[f]) <= limit
+               for f, limit in (('license', 80), ('label', 200)))
 
 
 def load(runner: str) -> dict:
@@ -43,7 +65,10 @@ def load(runner: str) -> dict:
     except (OSError, ValueError):
         return {}
     models = data.get('models') if isinstance(data, dict) else None
-    return models if isinstance(models, dict) else {}
+    if not isinstance(models, dict):
+        return {}
+    return {mid: m for mid, m in models.items()
+            if not (isinstance(m, dict) and m.get('kind') == 'recon3d') or recon3d_entry_ok(m)}
 
 
 def canonical(definition: dict) -> str:
@@ -107,7 +132,7 @@ def validate(body, provider_slugs: set[str], models_for) -> dict:
             raise InvalidDefinition(f'{where}.name', "Nom de service en double.")
         seen.add(name)
         if kind not in KINDS:
-            raise InvalidDefinition(f'{where}.kind', "Type inconnu (chat, ocr ou image).")
+            raise InvalidDefinition(f'{where}.kind', "Type inconnu (chat, ocr, image ou recon3d).")
         entry = models.get(model) if isinstance(model, str) else None
         if not isinstance(entry, dict):
             raise InvalidDefinition(f'{where}.model', "Modèle hors catalogue.")
