@@ -18,16 +18,16 @@ from .test_ia import AI_APPS, CATALOGUE, EXEC, RUNNER_KEY, IaTestCase
 RECON = {
     'kind': 'recon3d',
     'gpu': 'L4',
-    'cuda_base': 'nvidia/cuda:12.6.3-devel-ubuntu24.04@sha256:'
-                 '392c0df7b577ecae17a17f6ba7f2009c217bb4422f8431c053ae9af61a8c148a',
-    'colmap': '3.11.1',
-    'openmvs': 'v2.3.0',
-    'license': 'bsd-3-clause (COLMAP), agpl-3.0 (OpenMVS)',
-    'label': 'Reconstruction photo → maillage texturé (COLMAP + OpenMVS, GPU L4)',
+    'cuda_base': 'nvidia/cuda:12.6.3-cudnn-devel-ubuntu24.04@sha256:'
+                 '50efab398f76258daa91ceebb33b6467e40217c67ea44fb5a2cebc6be7d9cce3',
+    'colmap': '4.2.1',
+    'openmvs': 'v2.4.0',
+    'license': 'bsd-3-clause (COLMAP, ALIKED), apache-2.0 (LightGlue), agpl-3.0 (OpenMVS)',
+    'label': 'Reconstruction photo → maillage texturé (COLMAP 4 + OpenMVS, GPU L4)',
 }
 # I4 : définition d'atelier-3d.
 DEF_ATELIER = {'version': 1, 'provider': 'modal', 'title': 'Atelier 3D',
-               'services': [{'name': 'recon3d', 'kind': 'recon3d', 'model': 'colmap-openmvs-l4'}]}
+               'services': [{'name': 'recon3d', 'kind': 'recon3d', 'model': 'colmap4-openmvs-l4'}]}
 
 # Entrées hors forme (cas négatifs d'I1) : chacune doit être écartée au chargement.
 MAUVAISES = {
@@ -47,7 +47,7 @@ class Recon3dTests(IaTestCase):
     def setUp(self) -> None:
         super().setUp()
         data = copy.deepcopy(CATALOGUE)
-        data['models']['colmap-openmvs-l4'] = RECON
+        data['models']['colmap4-openmvs-l4'] = RECON
         data['models'].update(MAUVAISES)
         tmp = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False)
         json.dump(data, tmp)
@@ -62,7 +62,7 @@ class Recon3dTests(IaTestCase):
 
     def test_chargement_garde_l_entree_conforme_et_ecarte_les_autres(self):
         models = catalogue.load('modal')
-        self.assertEqual(models['colmap-openmvs-l4'], RECON)
+        self.assertEqual(models['colmap4-openmvs-l4'], RECON)
         for mid in MAUVAISES:
             self.assertNotIn(mid, models)
         # Les sortes existantes sont chargées comme avant (le catalogue de test n'est pas strict).
@@ -74,8 +74,8 @@ class Recon3dTests(IaTestCase):
         if not path.exists():   # backend seul monté (essai.sh) : rien à relire
             self.skipTest('modal/catalogue.json absent du montage')
         raw = json.loads(path.read_text(encoding='utf-8'))
-        self.assertEqual(raw['models']['colmap-openmvs-l4'], RECON)
-        self.assertTrue(catalogue.recon3d_entry_ok(raw['models']['colmap-openmvs-l4']))
+        self.assertEqual(raw['models']['colmap4-openmvs-l4'], RECON)
+        self.assertTrue(catalogue.recon3d_entry_ok(raw['models']['colmap4-openmvs-l4']))
 
     def test_definition_i4_acceptee(self):
         resp = self.definit(body=DEF_ATELIER)
@@ -83,7 +83,7 @@ class Recon3dTests(IaTestCase):
         self.assertEqual(AppDefinition.objects.get().definition, DEF_ATELIER)
         ligne = self.get('/api/ai/', self.alice).json()[0]
         self.assertEqual(ligne['services'], [{'name': 'recon3d', 'kind': 'recon3d',
-                                              'model': 'colmap-openmvs-l4', 'gpu': 'L4'}])
+                                              'model': 'colmap4-openmvs-l4', 'gpu': 'L4'}])
         self.assertEqual(ligne['title'], 'Atelier 3D')
 
     def test_definition_vers_entree_hors_forme_refusee(self):
@@ -96,7 +96,7 @@ class Recon3dTests(IaTestCase):
         self.assertFalse(AppDefinition.objects.exists())
 
     def test_sorte_differente_du_catalogue_refusee(self):
-        for kind, model in (('chat', 'colmap-openmvs-l4'), ('recon3d', 'petit-chat')):
+        for kind, model in (('chat', 'colmap4-openmvs-l4'), ('recon3d', 'petit-chat')):
             with self.subTest(kind=kind, model=model):
                 body = {**DEF_ATELIER, 'services': [{'name': 'recon3d', 'kind': kind, 'model': model}]}
                 resp = self.definit(body=body)

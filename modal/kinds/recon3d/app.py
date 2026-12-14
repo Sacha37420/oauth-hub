@@ -1,8 +1,9 @@
-"""Gabarit Modal « recon3d » : reconstruction photo → maillage texturé (COLMAP + OpenMVS sur GPU L4).
+"""Gabarit Modal « recon3d » : reconstruction photo → maillage texturé (COLMAP 4 + OpenMVS sur GPU L4).
 
-Contrat atelier-3d-modal v1, interfaces I2 (paramètres) et I3 (API). Travail **asynchrone** :
+Contrat atelier-3d-modal v3, interfaces I2 (paramètres) et I3 (API). Travail **asynchrone** :
     GET    /v1/health                          → 200 {"ok": true}
-    POST   /v1/jobs                            {"photos": 3..300, "max_num_features": 1024..16384}
+    POST   /v1/jobs                            {"photos": 3..300, "max_num_features": 1024..16384,
+                                                "bench"?: {réglages d'essai, liste fermée (BENCH)}}
                                                → 201 {"job_id", "state": "created"}
     PUT    /v1/jobs/<id>/inputs/<nom>          octets bruts image/jpeg|image/png, ≤ 25 Mio → 204
     POST   /v1/jobs/<id>/start                 → 202 {"state": "queued"}
@@ -14,9 +15,18 @@ Toute erreur : {"detail": "<message fixe en français>"}.
 Pièces : le serveur (classe `Server`, `@app.server`, CPU, lu par `runner/geturl.py`) ne calcule
 rien ; il range les photos dans le volume `lab-recon3d-work` (API distante du volume : pas de
 montage, donc jamais de `reload()` concurrent d'une lecture), tient l'état dans le dictionnaire
-`lab-recon3d-jobs` et lance la fonction `reconstruct` (GPU L4) par `spawn()`.
+`lab-recon3d-jobs` et lance la méthode `Recon.reconstruct` (GPU L4) par `spawn()`.
 
-Dictionnaire : clé `<job_id>` = l'état (champs publics + `_inputs`, `_max_num_features`) ; clé
+Démarrage (v3) : dès la création d'un travail, le serveur lance `Recon.warm` (méthode vide) : le
+conteneur GPU démarre pendant le dépôt des photos, et `reconstruct` le reprend (mêmes conteneurs,
+`max_containers=1`, `scaledown_window` = GPU_IDLE_S). L'état porte `startup_s` : attente entre le
+lancement et le début du calcul, et si le conteneur était prêt avant (`warmed`).
+
+Réglages d'essai (`bench`, v3) : réservés au banc ; sans eux, le calcul est celui de v1 (SIFT,
+appariement exhaustif, cartographe incrémental, densification par défaut).
+
+Dictionnaire : clé `<job_id>` = l'état (champs publics + `_inputs`, `_max_num_features`,
+`_queued_ts`) ; clé
 `call/<job_id>` = identifiant du `FunctionCall`, écrit par le serveur seul. Après le lancement, seul
 `reconstruct` écrit l'état (le serveur n'y touche plus que pour constater un calcul mort ou pour
 supprimer) : aucune écriture concurrente du même enregistrement.
@@ -51,6 +61,7 @@ _need(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", LAB["LAB_MODEL_ID"]))
 _need(LAB["LAB_GPU"] == "L4")
 _need(re.fullmatch(r"nvidia/cuda:[0-9][0-9a-z.-]*@sha256:[0-9a-f]{64}", LAB["LAB_CUDA_BASE"]))
 _need(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", LAB["LAB_COLMAP"]))
+_need(int(LAB["LAB_COLMAP"].split(".")[0]) >= 4)   # options de ligne de commande de COLMAP 4
 _need(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", LAB["LAB_OPENMVS"]))
 
 WORK_VOLUME = "lab-recon3d-work"
@@ -66,6 +77,7 @@ PURGE_AFTER_S = 24 * 3600
 ERROR_TAIL_CHARS = 1500
 CANCEL_WAIT_S = 60
 RECONSTRUCT_TIMEOUT_S = 7200
+GPU_IDLE_S = 300   # un conteneur GPU préchauffé attend la fin du dépôt des photos
 
 JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
 INPUT_NAME_RE = re.compile(r"[A-Za-z0-9_.-]{1,80}\.(jpg|jpeg|png)")
@@ -75,12 +87,39 @@ INPUT_TYPES = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a
 
 ACTIVE_STATES = ("created", "queued", "running")
 STATE_FIELDS = ("job_id", "state", "progress", "step", "message", "photos", "received",
-                "timings_s", "registered", "gpu", "outputs", "error", "created_at", "finished_at")
+                "timings_s", "registered", "gpu", "outputs", "error", "created_at", "finished_at",
+                "bench", "startup_s")
+
+# Réglages d'essai (contrat v3) : liste fermée, chaque champ facultatif. Valeur par défaut = calcul v1.
+BENCH = {
+    "features": ("sift", "aliked"),
+    "matcher": ("bruteforce", "lightglue"),
+    "mapper": ("incremental", "global"),
+    "resolution_level": (0, 1, 2),
+    "number_views": tuple(range(0, 13)),
+    "densify_device": ("gpu", "cpu"),
+}
+BENCH_DEFAULT = {"features": "sift", "matcher": "bruteforce", "mapper": "incremental",
+                 "resolution_level": None, "number_views": None, "densify_device": "gpu"}
+
+
+def validate_bench(bench):
+    """Réglages d'essai normalisés (tous les champs), ou None si absents. ValueError si hors forme."""
+    if bench is None:
+        return None
+    if not isinstance(bench, dict) or set(bench) - set(BENCH):
+        raise ValueError("bench")
+    out = dict(BENCH_DEFAULT)
+    for k, v in bench.items():
+        if not any(type(v) is type(x) and v == x for x in BENCH[k]):   # 1.0, True ≠ 1
+            raise ValueError("bench")
+        out[k] = v
+    return out
 CALL_PREFIX = "call/"
 
 # Étapes, progression et messages : ceux de `run_reconstruction` d'atelier-3d.
 STEPS = {
-    "feature_extractor": (5, "Extraction des points d'intérêt (SIFT)…"),
+    "feature_extractor": (5, "Extraction des points d'intérêt…"),
     "exhaustive_matcher": (20, "Mise en correspondance des photos…"),
     "mapper": (40, "Reconstruction des poses caméra (SfM)…"),
     "image_undistorter": (50, "Undistortion des images…"),
@@ -90,24 +129,47 @@ STEPS = {
     "TextureMesh": (92, "Texturage du maillage…"),
 }
 
-# Recette de chantiers/atelier-3d-modal/lot0/Dockerfile.cuda (elle-même celle du Dockerfile
-# d'atelier-3d, CUDA activé pour l'architecture 8.9 = L4). Versions issues du catalogue, validées
-# ci-dessus (aucun caractère de shell possible).
+# Recette : dépendances de COLMAP 4 (doc/install.rst et docker/Dockerfile de COLMAP 4.2.1, sans
+# interface graphique ni MKL), puis celle d'OpenMVS (docker/buildInDocker.sh). CUDA pour
+# l'architecture 8.9 (L4). Versions issues du catalogue, validées ci-dessus (aucun caractère de
+# shell possible). L'image de base porte cuDNN : ONNX Runtime (points ALIKED, appariement LightGlue)
+# en a besoin pour calculer sur le GPU.
 _APT_COLMAP = (
     "apt-get update && apt-get install -y --no-install-recommends "
-    "git cmake ninja-build build-essential ca-certificates "
+    "git cmake ninja-build build-essential ca-certificates curl "
     "libboost-program-options-dev libboost-graph-dev libboost-system-dev "
-    "libeigen3-dev libflann-dev libfreeimage-dev libmetis-dev "
-    "libgoogle-glog-dev libgtest-dev libsqlite3-dev libglew-dev "
-    "libcgal-dev libceres-dev && rm -rf /var/lib/apt/lists/*"
+    "libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev "
+    "libgoogle-glog-dev libgtest-dev libgmock-dev libsqlite3-dev libglew-dev "
+    "libcgal-dev libceres-dev libsuitesparse-dev libcurl4-openssl-dev libssl-dev "
+    "&& rm -rf /var/lib/apt/lists/* && mkdir -p /usr/include/opencv4"
 )
+# ONNX Runtime (GPU, CUDA 12) est téléchargé par COLMAP à la génération (FetchContent, version fixée
+# par la version de COLMAP) et installé avec lui dans /usr/local/lib.
 _BUILD_COLMAP = (
     f"git clone --branch {LAB['LAB_COLMAP']} --depth 1 https://github.com/colmap/colmap.git /opt/colmap"
     " && cmake -S /opt/colmap -B /opt/colmap/build -GNinja -DCUDA_ENABLED=ON"
     " -DCMAKE_CUDA_ARCHITECTURES=89 -DGUI_ENABLED=OFF -DCMAKE_BUILD_TYPE=Release"
+    " -DONNX_ENABLED=ON -DTESTS_ENABLED=OFF -DCCACHE_ENABLED=OFF"
     " -DCMAKE_INSTALL_PREFIX=/usr/local"
     " && cmake --build /opt/colmap/build -j\"$(nproc)\""
-    " && cmake --install /opt/colmap/build && rm -rf /opt/colmap"
+    " && cmake --install /opt/colmap/build && ldconfig && rm -rf /opt/colmap"
+)
+# Modèles ONNX des points appris : ceux que COLMAP 4.2.1 désigne par défaut (src/colmap/feature/
+# resources.h : adresse, nom, sha256), rangés là où il les cherche ($HOME/.cache/colmap/<sha256>-<nom>)
+# et vérifiés. Le calcul ne télécharge donc rien.
+COLMAP_MODELS = (
+    ("aliked-n16rot.onnx", "39c423d0a6f03d39ec89d3d1d61853765c2fb6a8b8381376c703e5758778a547"),
+    ("aliked-lightglue.onnx", "b9a5de7204648b18a8cf5dcac819f9d30de1a5961ef03756803c8b86c2dceb8d"),
+    ("bruteforce-matcher.onnx", "3c1282f96d83f5ffc861a873298d08bbe5219f59af59223f5ceab5c41a182a47"),
+    ("sift-lightglue.onnx", "e0500228472b43f92b3d36881a09b3310d3b058b56187b246cc7b9ab6429096e"),
+)
+COLMAP_MODELS_URL = "https://github.com/colmap/colmap/releases/download/3.13.0/"
+COLMAP_CACHE = "/root/.cache/colmap"
+_FETCH_MODELS = " && ".join(
+    [f"mkdir -p {COLMAP_CACHE}"]
+    + [f"curl -fsSL -o {COLMAP_CACHE}/{sha}-{name} {COLMAP_MODELS_URL}{name}"
+       f" && echo '{sha}  {COLMAP_CACHE}/{sha}-{name}' | sha256sum -c -"
+       for name, sha in COLMAP_MODELS]
 )
 _APT_OPENMVS = (
     "apt-get update && apt-get install -y --no-install-recommends "
@@ -127,19 +189,20 @@ _BUILD_CGAL = (
     " && cmake --build /opt/cgal/build -j\"$(nproc)\" --target install && rm -rf /opt/cgal"
 )
 _CLONE_VCG = "git clone --depth 1 https://github.com/cdcseacave/VCG.git /opt/vcglib"
-# Correctif formatTime (abort sous _FORTIFY_SOURCE=2), cf. Dockerfile d'atelier-3d.
-# Pilote CUDA : le build Modal n'a pas de GPU, donc pas de libcuda.so ; FindCUDA laisse
-# CUDA_CUDA_LIBRARY à NOTFOUND et la génération échoue (libs/MVS le lie). On désigne le stub de
-# l'image devel (SONAME libcuda.so.1, résolu au run par le pilote de Modal). Lien par chemin complet :
-# aucun LIBRARY_PATH nécessaire. `cmake --install` remplace le RPATH de l'arbre de build par
-# CMAKE_INSTALL_RPATH (vide ; OpenMVS v2.3.0 n'en pose aucun) : les binaires installés ne pointent pas
-# vers stubs/ — vérifié ci-dessous, la construction échoue sinon.
+# (Le correctif formatTime de v2.3.0 est dans OpenMVS depuis v2.4.0.)
+# Pilote CUDA : le build Modal n'a pas de GPU, donc pas de libcuda.so ; la génération échoue si le
+# pilote reste introuvable (libs/MVS lie CUDA::cuda_driver). On désigne le stub de l'image devel
+# (SONAME libcuda.so.1, résolu au run par le pilote de Modal), sous ses deux noms de variable
+# (FindCUDAToolkit : CUDA_cuda_driver_LIBRARY ; ancien FindCUDA : CUDA_CUDA_LIBRARY). Lien par chemin
+# complet : aucun LIBRARY_PATH nécessaire. `cmake --install` remplace le RPATH de l'arbre de build
+# par CMAKE_INSTALL_RPATH (vide) : les binaires installés ne pointent pas vers stubs/ — vérifié
+# ci-dessous, la construction échoue sinon.
 _BUILD_OPENMVS = (
     f"git clone --branch {LAB['LAB_OPENMVS']} --depth 1 https://github.com/cdcseacave/openMVS.git /opt/openMVS"
-    " && sed -i 's/_sntprintf(buf+len, 128,/_sntprintf(buf+len, 128-len,/g' /opt/openMVS/libs/Common/Util.h"
     " && cmake -S /opt/openMVS -B /opt/openMVS/build -DCMAKE_BUILD_TYPE=Release -DVCG_ROOT=/opt/vcglib"
     " -DOpenMVS_USE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DOpenMVS_BUILD_VIEWER=OFF"
     " -DCUDA_CUDA_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
+    " -DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
     " -DOpenMVS_USE_BREAKPAD=OFF -DOpenMVS_USE_PYTHON=OFF -DOpenMVS_ENABLE_TESTS=OFF"
     " -DCMAKE_INSTALL_PREFIX=/usr/local"
     " && cmake --build /opt/openMVS/build -j\"$(nproc)\""
@@ -148,14 +211,14 @@ _BUILD_OPENMVS = (
     " then echo \"RPATH vers stubs/ dans $f\" >&2; exit 1; fi; done"
     " && rm -rf /opt/openMVS /opt/vcglib"
 )
-BUILD_COMMANDS = (_APT_COLMAP, _BUILD_COLMAP, _APT_OPENMVS, _BUILD_EIGEN, _BUILD_CGAL, _CLONE_VCG,
-                  _BUILD_OPENMVS)
+BUILD_COMMANDS = (_APT_COLMAP, _BUILD_COLMAP, _FETCH_MODELS, _APT_OPENMVS, _BUILD_EIGEN, _BUILD_CGAL,
+                  _CLONE_VCG, _BUILD_OPENMVS)
 OPENMVS_BIN = "/usr/local/bin/OpenMVS"
 
 recon_image = (
     modal.Image.from_registry(LAB["LAB_CUDA_BASE"], add_python="3.12")
     .entrypoint([])
-    .env({"DEBIAN_FRONTEND": "noninteractive"})
+    .env({"DEBIAN_FRONTEND": "noninteractive", "HOME": "/root"})
     .run_commands(*BUILD_COMMANDS)
     .env(LAB)
 )
@@ -193,13 +256,13 @@ def _age_s(iso, now):
         return PURGE_AFTER_S + 1   # date illisible : traité comme périmé
 
 
-def new_record(job_id, photos, max_num_features, now):
+def new_record(job_id, photos, max_num_features, now, bench=None):
     return {
         "job_id": job_id, "state": "created", "progress": 0, "step": None,
         "message": "En attente des photos.", "photos": photos, "received": 0, "timings_s": {},
         "registered": None, "gpu": None, "outputs": [], "error": None,
-        "created_at": _iso(now), "finished_at": None,
-        "_inputs": [], "_max_num_features": max_num_features,
+        "created_at": _iso(now), "finished_at": None, "bench": bench, "startup_s": None,
+        "_inputs": [], "_max_num_features": max_num_features, "_queued_ts": None,
     }
 
 
@@ -227,12 +290,14 @@ def build_api(store):
 
     `store` porte les accès distants : `jobs` (dictionnaire : get, put, pop, items),
     `put_input(job_id, nom, octets)`, `read_output(job_id, nom)` (itérateur d'octets),
-    `remove_job_files(job_id)`, `spawn(job_id, max_num_features)` → id d'appel,
-    `cancel(call_id)` (annule et attend), `call_status(call_id)` → ("running"|"finished"|"failed", raison).
+    `remove_job_files(job_id)`, `spawn(job_id, max_num_features, bench)` → id d'appel,
+    `warm()` (préchauffe un conteneur GPU, sans attendre), `cancel(call_id)` (annule et attend),
+    `call_status(call_id)` → ("running"|"finished"|"failed", raison).
     """
     import json
     import secrets
     import threading
+    import time
 
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -333,8 +398,12 @@ def build_api(store):
             return error(400, "corps JSON illisible")
         if not isinstance(body, dict):
             return error(400, "le corps doit être un objet JSON")
-        if set(body) - {"photos", "max_num_features"}:
+        if set(body) - {"photos", "max_num_features", "bench"}:
             return error(400, "champ inconnu")
+        try:
+            bench = validate_bench(body.get("bench"))
+        except ValueError:
+            return error(400, "bench hors forme")
         for field, lo, hi in (("photos", PHOTOS_MIN, PHOTOS_MAX),
                               ("max_num_features", FEATURES_MIN, FEATURES_MAX)):
             v = body.get(field)
@@ -349,12 +418,21 @@ def build_api(store):
                 if purge_and_count(now) >= MAX_ACTIVE_JOBS:
                     return None
                 job_id = secrets.token_hex(16)
-                jobs_.put(job_id, new_record(job_id, body["photos"], body["max_num_features"], now))
+                jobs_.put(job_id, new_record(job_id, body["photos"], body["max_num_features"], now,
+                                             bench))
                 return job_id
 
         job_id = await run_in_threadpool(do)
         if job_id is None:
             return error(409, "trop de travaux en cours")
+
+        def warm():   # le GPU démarre pendant le dépôt ; un échec ne refuse pas le travail
+            try:
+                store.warm()
+            except Exception:
+                pass
+
+        await run_in_threadpool(warm)
         return JSONResponse(status_code=201, content={"job_id": job_id, "state": "created"})
 
     @api.put("/v1/jobs/{job_id}/inputs/{name}")
@@ -420,10 +498,10 @@ def build_api(store):
                     return 409, "travail déjà lancé"
                 if len(rec["_inputs"]) != rec["photos"]:
                     return 409, "nombre de photos différent du nombre déclaré"
-                rec.update(state="queued", message="En attente d'un GPU…")
+                rec.update(state="queued", message="En attente d'un GPU…", _queued_ts=time.time())
                 jobs_.put(job_id, rec)
                 try:
-                    call_id = store.spawn(job_id, rec["_max_num_features"])
+                    call_id = store.spawn(job_id, rec["_max_num_features"], rec.get("bench"))
                 except Exception:
                     rec.update(state="created", message="En attente des photos.")
                     jobs_.put(job_id, rec)
@@ -509,8 +587,11 @@ class _ModalStore:
         except modal.exception.NotFoundError:
             pass
 
-    def spawn(self, job_id, max_num_features):
-        return reconstruct.spawn(job_id, max_num_features).object_id
+    def spawn(self, job_id, max_num_features, bench):
+        return Recon().reconstruct.spawn(job_id, max_num_features, bench).object_id
+
+    def warm(self):
+        Recon().warm.spawn()
 
     def call_status(self, call_id):
         call = modal.FunctionCall.from_id(call_id)
@@ -574,8 +655,52 @@ class StepFailed(Exception):
         self.step, self.tail = step, tail
 
 
-def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None):
-    """Commandes de `run_reconstruction` d'atelier-3d, SIFT sur GPU. Rend le dernier état écrit.
+def colmap_argv(step, db, images, out, max_num_features, bench):
+    """Commandes COLMAP 4 d'une étape (liste de commandes). `bench` normalisé ou None (calcul v1)."""
+    b = bench or BENCH_DEFAULT
+    if step == "feature_extractor":
+        argv = ["colmap", "feature_extractor", "--database_path", db, "--image_path", images,
+                "--ImageReader.camera_model", "SIMPLE_RADIAL", "--ImageReader.single_camera", "1",
+                "--FeatureExtraction.use_gpu", "1"]
+        if b["features"] == "aliked":
+            return [argv + ["--FeatureExtraction.type", "ALIKED_N16ROT",
+                            "--AlikedExtraction.max_num_features", max_num_features]]
+        return [argv + ["--FeatureExtraction.type", "SIFT",
+                        "--SiftExtraction.max_num_features", max_num_features]]
+    if step == "exhaustive_matcher":
+        kind = {"sift": "SIFT", "aliked": "ALIKED"}[b["features"]]
+        how = {"bruteforce": "BRUTEFORCE", "lightglue": "LIGHTGLUE"}[b["matcher"]]
+        return [["colmap", "exhaustive_matcher", "--database_path", db,
+                 "--FeatureMatching.use_gpu", "1", "--FeatureMatching.type", f"{kind}_{how}"]]
+    if step == "mapper":
+        if b["mapper"] == "global":
+            # view_graph_calibrator modifie la base : il travaille sur une copie (doc de COLMAP 4).
+            gdb = str(db) + ".global"
+            return [["cp", db, gdb],
+                    ["colmap", "view_graph_calibrator", "--database_path", gdb],
+                    ["colmap", "global_mapper", "--database_path", gdb, "--image_path", images,
+                     "--output_path", out]]
+        return [["colmap", "mapper", "--database_path", db, "--image_path", images,
+                 "--output_path", out]]
+    raise ValueError(step)
+
+
+def densify_argv(scene, dense, bench):
+    """DensifyPointCloud : réglages par défaut d'OpenMVS sans `bench` (calcul v1)."""
+    argv = ["DensifyPointCloud", scene, "-w", dense]
+    if bench is None:
+        return argv
+    if bench["resolution_level"] is not None:
+        argv += ["--resolution-level", bench["resolution_level"]]
+    if bench["number_views"] is not None:
+        argv += ["--number-views", bench["number_views"]]
+    argv += ["--cuda-device", -1 if bench["densify_device"] == "gpu" else -2]
+    return argv
+
+
+def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None, bench=None):
+    """Commandes de `run_reconstruction` d'atelier-3d (COLMAP 4, points et appariement sur GPU),
+    ou réglages d'essai `bench` (normalisés). Rend le dernier état écrit.
 
     `job_dir` : dossier du travail dans le volume (inputs/ lu, outputs/ écrit) ; `scratch` : disque
     local du conteneur ; `update(**champs)` écrit l'état (lève `Gone` si le travail a disparu) ;
@@ -629,16 +754,10 @@ def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None):
 
     try:
         db = scratch / "db.db"
-        enter("feature_extractor")
-        cmd(["colmap", "feature_extractor", "--database_path", db, "--image_path", images,
-             "--ImageReader.camera_model", "SIMPLE_RADIAL", "--ImageReader.single_camera", "1",
-             "--SiftExtraction.use_gpu", "1",
-             "--SiftExtraction.max_num_features", max_num_features])
-        enter("exhaustive_matcher")
-        cmd(["colmap", "exhaustive_matcher", "--database_path", db, "--SiftMatching.use_gpu", "1"])
-        enter("mapper")
-        cmd(["colmap", "mapper", "--database_path", db, "--image_path", images,
-             "--output_path", sparse])
+        for step in ("feature_extractor", "exhaustive_matcher", "mapper"):
+            enter(step)
+            for argv in colmap_argv(step, db, images, sparse, max_num_features, bench):
+                cmd(argv)
         # Modèle retenu : le plus fourni (`_select_best_sparse_model` d'atelier-3d).
         best, registered = None, -1
         for cand in sorted(d for d in sparse.iterdir() if d.is_dir() and d.name.isdigit()):
@@ -660,7 +779,7 @@ def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None):
         scene = dense / "scene.mvs"
         cmd(["InterfaceCOLMAP", "-w", dense, "-i", dense, "-o", scene])
         enter("DensifyPointCloud")
-        cmd(["DensifyPointCloud", scene, "-w", dense])
+        cmd(densify_argv(scene, dense, bench))
         enter("ReconstructMesh")
         scene_dense = dense / "scene_dense.mvs"
         cmd(["ReconstructMesh", scene_dense, "-w", dense])
@@ -689,7 +808,7 @@ def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None):
     return {"outputs": outputs, "timings_s": timings, "registered": registered}
 
 
-@app.function(
+@app.cls(
     image=recon_image,
     gpu=LAB["LAB_GPU"],
     cpu=4,
@@ -697,48 +816,79 @@ def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None):
     timeout=RECONSTRUCT_TIMEOUT_S,
     min_containers=0,
     max_containers=1,
+    scaledown_window=GPU_IDLE_S,
     volumes={WORK_MOUNT: work},
 )
-def reconstruct(job_id: str, max_num_features: int):
-    import shutil
-    import tempfile
-    from pathlib import Path
+class Recon:
+    """Conteneurs GPU. `warm` (méthode vide) et `reconstruct` partagent les mêmes conteneurs : un
+    conteneur démarré par `warm` pendant le dépôt des photos sert ensuite le calcul."""
 
-    _need(isinstance(job_id, str) and JOB_ID_RE.fullmatch(job_id))
-    _need(isinstance(max_num_features, int) and FEATURES_MIN <= max_num_features <= FEATURES_MAX)
+    @modal.enter()
+    def boot(self):
+        import time
 
-    def update(**changes):
+        self.booted_ts = time.time()
+
+    @modal.method()
+    def warm(self):
+        return True
+
+    @modal.method()
+    def reconstruct(self, job_id: str, max_num_features: int, bench=None):
+        import shutil
+        import tempfile
+        import time
+        from pathlib import Path
+
+        called_ts = time.time()
+        _need(isinstance(job_id, str) and JOB_ID_RE.fullmatch(job_id))
+        _need(isinstance(max_num_features, int) and FEATURES_MIN <= max_num_features <= FEATURES_MAX)
+        _need(bench is None or validate_bench(bench) == bench)
+
+        def update(**changes):
+            cur = jobs.get(job_id)
+            if not isinstance(cur, dict):
+                raise Gone()
+            cur.update(changes)
+            jobs.put(job_id, cur)
+            return cur
+
         cur = jobs.get(job_id)
-        if not isinstance(cur, dict):
-            raise Gone()
-        cur.update(changes)
-        jobs.put(job_id, cur)
-        return cur
-
-    work.reload()   # voir les photos déposées par le serveur
-    scratch = tempfile.mkdtemp(prefix="recon3d-")
-    job_dir = Path(WORK_MOUNT) / "jobs" / job_id
-    try:
-        result = run_pipeline(job_id, max_num_features, job_dir, scratch, update)
-        if result.get("state") == "failed":
-            return
-        work.commit()   # fichiers de sortie visibles du serveur avant l'état « done »
-        outputs = result["outputs"]
-        update(state="done", progress=100, step=None, outputs=outputs,
-               timings_s=result["timings_s"], registered=result["registered"],
-               message=f"Reconstruction terminée : {result['registered']} photo(s) utilisée(s).",
-               finished_at=_iso(_now()))
-    except Gone:
-        return
-    except Exception:
-        # Erreur imprévue (disque, volume…) : état « failed » à l'étape en cours, texte fixe.
-        cur = jobs.get(job_id)
-        if isinstance(cur, dict):
+        queued_ts = cur.get("_queued_ts") if isinstance(cur, dict) else None
+        if isinstance(queued_ts, (int, float)):
+            # Attente entre le lancement et le début du calcul ; `warmed` : conteneur prêt avant.
             try:
-                update(state="failed", message="La reconstruction a échoué.",
-                       error=failure_text(cur.get("step") or "reconstruct", "erreur interne du calcul"),
-                       finished_at=_iso(_now()))
+                update(startup_s={"queued_to_call": round(called_ts - queued_ts, 1),
+                                  "boot_to_call": round(called_ts - self.booted_ts, 1),
+                                  "warmed": self.booted_ts < queued_ts})
             except Gone:
-                pass
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+                return
+
+        work.reload()   # voir les photos déposées par le serveur
+        scratch = tempfile.mkdtemp(prefix="recon3d-")
+        job_dir = Path(WORK_MOUNT) / "jobs" / job_id
+        try:
+            result = run_pipeline(job_id, max_num_features, job_dir, scratch, update, bench=bench)
+            if result.get("state") == "failed":
+                return
+            work.commit()   # fichiers de sortie visibles du serveur avant l'état « done »
+            outputs = result["outputs"]
+            update(state="done", progress=100, step=None, outputs=outputs,
+                   timings_s=result["timings_s"], registered=result["registered"],
+                   message=f"Reconstruction terminée : {result['registered']} photo(s) utilisée(s).",
+                   finished_at=_iso(_now()))
+        except Gone:
+            return
+        except Exception:
+            # Erreur imprévue (disque, volume…) : état « failed » à l'étape en cours, texte fixe.
+            cur = jobs.get(job_id)
+            if isinstance(cur, dict):
+                try:
+                    update(state="failed", message="La reconstruction a échoué.",
+                           error=failure_text(cur.get("step") or "reconstruct",
+                                              "erreur interne du calcul"),
+                           finished_at=_iso(_now()))
+                except Gone:
+                    pass
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)

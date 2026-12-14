@@ -25,18 +25,20 @@ Ce fichier décrit le protocole interne exact ; le backend (`backend/api/runner.
 `id` : `^[a-z0-9][a-z0-9.-]{0,62}$`. `size_b` ≤ 8. `tool_call_parser` obligatoire pour `chat`,
 `max_model_len` obligatoire pour `chat` et `ocr`. Aucun autre champ.
 
-### Sorte `recon3d` (chantier atelier-3d-modal, contrat v1, I1)
+### Sorte `recon3d` (chantier atelier-3d-modal, contrat v3, I1)
 
 Pas un modèle Hugging Face : une recette de calcul épinglée.
 ```json
 {"kind": "recon3d", "gpu": "L4",
- "cuda_base": "nvidia/cuda:<tag>@sha256:<64 hex>", "colmap": "3.11.1", "openmvs": "v2.3.0",
+ "cuda_base": "nvidia/cuda:<tag>@sha256:<64 hex>", "colmap": "4.2.1", "openmvs": "v2.4.0",
  "license": "…", "label": "…"}
 ```
 Exactement ces champs (`hf_repo`, `revision`, `size_b`, `tool_call_parser`, `max_model_len` refusés) ;
 `gpu` = `L4` ; `cuda_base` ~ `^nvidia/cuda:[0-9][0-9a-z.-]*@sha256:[0-9a-f]{64}$` ; `colmap` ~
 `^[0-9]+\.[0-9]+\.[0-9]+$` ; `openmvs` ~ `^v[0-9]+\.[0-9]+\.[0-9]+$`. Le backend applique la même
 règle au chargement (`backend/api/catalogue.py`) : une entrée hors forme n'est proposable à personne.
+Le gabarit exige COLMAP ≥ 4 (options de ligne de commande de COLMAP 4) et une base `-cudnn-` : ONNX
+Runtime (points ALIKED, appariement LightGlue) calcule sur le GPU avec cuDNN.
 
 ### Variables `LAB_*` posées pour `modal deploy`
 
@@ -127,7 +129,7 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
 - Gabarits : `min_containers=0`, `max_containers=1`, `scaledown_window=120`, GPU du catalogue,
   **jamais** `unauthenticated=True`.
 
-## Gabarit `recon3d` (API I3 du contrat atelier-3d-modal v1)
+## Gabarit `recon3d` (API I3 du contrat atelier-3d-modal v3)
 
 Travail asynchrone : `POST /v1/jobs`, `PUT /v1/jobs/<id>/inputs/<nom>`, `POST /v1/jobs/<id>/start`,
 `GET /v1/jobs/<id>`, `GET /v1/jobs/<id>/outputs/<nom>`, `DELETE /v1/jobs/<id>`, `GET /v1/health`.
@@ -138,11 +140,16 @@ Forme exacte de chaque réponse : docstring de `kinds/recon3d/app.py` et contrat
   (`batch_upload`, `read_file` — envoi par morceaux —, `remove_file`), jamais monté : aucun
   `reload()` concurrent d'une lecture. État dans le dictionnaire `lab-recon3d-jobs` (clé `<job_id>`) ;
   identifiant du `FunctionCall` sous `call/<job_id>`, écrit par le serveur seul.
-- **Calcul** `reconstruct` (GPU L4, 4 cœurs, 16 Gio, 7 200 s, 1 conteneur au plus), lancé par
-  `spawn()` : image construite **dans le build** depuis `cuda_base` (recette de
-  `chantiers/atelier-3d-modal/lot0/Dockerfile.cuda`), volume monté sur `/work` (`reload()` au début,
-  `commit()` avant l'état `done`). Commandes exactes de `run_reconstruction` d'atelier-3d, SIFT sur
-  GPU ; modèle SfM retenu = le plus fourni, converti en TXT (`cameras.txt`, `images.txt`).
+- **Calcul** classe `Recon` (GPU L4, 4 cœurs, 16 Gio, 7 200 s, 1 conteneur au plus, arrêt après
+  300 s d'inactivité), méthodes `warm` (vide) et `reconstruct`, lancées par `spawn()`. Chaque
+  `POST /v1/jobs` lance `warm` : le conteneur GPU démarre pendant le dépôt des photos et sert ensuite
+  le calcul ; l'état rend `startup_s` (attente du lancement au calcul, conteneur prêt avant ou non).
+  Image construite **dans le build** depuis `cuda_base` (COLMAP 4 avec ONNX Runtime, modèles ONNX
+  téléchargés et vérifiés par sha256 dans `/root/.cache/colmap`, OpenMVS), volume monté sur `/work`
+  (`reload()` au début, `commit()` avant l'état `done`). Sans `bench`, commandes de
+  `run_reconstruction` d'atelier-3d (SIFT sur GPU, exhaustif, incrémental) ; `bench` (banc d'essai
+  seulement, liste fermée `BENCH`) choisit points, appariement, cartographe et densification. Modèle
+  SfM retenu = le plus fourni, converti en TXT (`cameras.txt`, `images.txt`).
 - **Noms** : entrées `^[A-Za-z0-9_.-]{1,80}\.(jpg|jpeg|png)$` (contenu vérifié : signature JPEG/PNG
   conforme au `Content-Type`) ; sorties sur liste fermée. Seuls ces noms sont copiés, dans les deux
   sens ; un lien symbolique est ignoré.
