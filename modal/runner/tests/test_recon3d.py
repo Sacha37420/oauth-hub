@@ -1,4 +1,4 @@
-"""Sorte `recon3d` (contrat atelier-3d-modal v1) : catalogue (I1), variables et délai (I2), gabarit
+"""Sorte `recon3d` (contrat atelier-3d-modal v3) : catalogue (I1), variables et délai (I2), gabarit
 et API (I3). Aucun appel à Modal : faux module `modal`, faux stockage, faux outils.
 
 Les essais de l'API demandent `fastapi` et `httpx` (absents de l'image de l'exécuteur) : ils sont
@@ -22,16 +22,16 @@ from .helpers import NEW_KEY_ID, TOKEN, MODAL_ROOT, Bench
 
 CAT_PATH = os.path.join(MODAL_ROOT, "catalogue.json")
 APP_PATH = os.path.join(MODAL_ROOT, "kinds", "recon3d", "app.py")
-MODEL = "colmap-openmvs-l4"
+MODEL = "colmap4-openmvs-l4"
 I1 = {
     "kind": "recon3d",
     "gpu": "L4",
-    "cuda_base": "nvidia/cuda:12.6.3-devel-ubuntu24.04@sha256:"
-                 "392c0df7b577ecae17a17f6ba7f2009c217bb4422f8431c053ae9af61a8c148a",
-    "colmap": "3.11.1",
-    "openmvs": "v2.3.0",
-    "license": "bsd-3-clause (COLMAP), agpl-3.0 (OpenMVS)",
-    "label": "Reconstruction photo → maillage texturé (COLMAP + OpenMVS, GPU L4)",
+    "cuda_base": "nvidia/cuda:12.6.3-cudnn-devel-ubuntu24.04@sha256:"
+                 "50efab398f76258daa91ceebb33b6467e40217c67ea44fb5a2cebc6be7d9cce3",
+    "colmap": "4.2.1",
+    "openmvs": "v2.4.0",
+    "license": "bsd-3-clause (COLMAP, ALIKED), apache-2.0 (LightGlue), agpl-3.0 (OpenMVS)",
+    "label": "Reconstruction photo → maillage texturé (COLMAP 4 + OpenMVS, GPU L4)",
 }
 I2_KEYS = {"LAB_SERVICE", "LAB_MODEL_ID", "LAB_GPU", "LAB_CUDA_BASE", "LAB_COLMAP", "LAB_OPENMVS"}
 HEAVY = {"vllm", "torch", "diffusers", "transformers", "fastapi", "uvicorn", "PIL", "pypdfium2",
@@ -117,7 +117,7 @@ class VariablesEtDelaiTests(unittest.TestCase):
         env = lab_env()
         self.assertEqual(env, {
             "LAB_SERVICE": "recon3d", "LAB_MODEL_ID": MODEL, "LAB_GPU": "L4",
-            "LAB_CUDA_BASE": I1["cuda_base"], "LAB_COLMAP": "3.11.1", "LAB_OPENMVS": "v2.3.0"})
+            "LAB_CUDA_BASE": I1["cuda_base"], "LAB_COLMAP": "4.2.1", "LAB_OPENMVS": "v2.4.0"})
 
     def test_delais_par_sorte(self):
         s = Settings(root=MODAL_ROOT)
@@ -159,7 +159,7 @@ class BuildRecon3dTests(Bench):
 
 class FakeModal:
     def __init__(self):
-        self.record = {"images": [], "functions": {}, "volumes": [], "dicts": []}
+        self.record = {"images": [], "functions": {}, "classes": {}, "volumes": [], "dicts": []}
         rec = self.record
         mod = types.ModuleType("modal")
 
@@ -225,7 +225,14 @@ class FakeModal:
                     return fn
                 return deco
 
+            def cls(self, **kwargs):
+                def deco(c):
+                    rec["classes"][c.__name__] = (kwargs, c)
+                    return c
+                return deco
+
         mod.Image, mod.Volume, mod.Dict, mod.App = Image, Volume, Dict, App
+        mod.method = lambda **k: (lambda f: f)
         mod.enter = lambda **k: (lambda f: f)
         mod.exit = lambda **k: (lambda f: f)
         self.module = mod
@@ -275,9 +282,13 @@ class GabaritTests(unittest.TestCase):
         self.assertNotIn("gpu", srv)                 # serveur sur processeur
         self.assertNotIn("unauthenticated", srv)
         self.assertEqual(rec["server_cls"].__name__, "Server")
-        fn = rec["functions"]["reconstruct"]
-        self.assertEqual({k: fn[k] for k in ("gpu", "cpu", "memory", "timeout", "max_containers")},
-                         {"gpu": "L4", "cpu": 4, "memory": 16384, "timeout": 7200, "max_containers": 1})
+        self.assertEqual(rec["functions"], {})
+        fn, cls = rec["classes"]["Recon"]
+        self.assertEqual({k: fn[k] for k in ("gpu", "cpu", "memory", "timeout", "min_containers",
+                                             "max_containers", "scaledown_window")},
+                         {"gpu": "L4", "cpu": 4, "memory": 16384, "timeout": 7200, "min_containers": 0,
+                          "max_containers": 1, "scaledown_window": 300})
+        self.assertTrue(callable(cls.warm) and callable(cls.reconstruct))
         self.assertEqual(fn["volumes"], {"/work": ("volume", "lab-recon3d-work")})
         self.assertEqual(rec["volumes"], [("lab-recon3d-work", {"create_if_missing": True})])
         self.assertEqual(rec["dicts"], [("lab-recon3d-jobs", {"create_if_missing": True})])
@@ -291,18 +302,31 @@ class GabaritTests(unittest.TestCase):
         self.assertEqual(origin[0], "from_registry")
         self.assertEqual(origin[1][0], env["LAB_CUDA_BASE"])
         cmds = "\n".join(fn["image"].commands())
-        self.assertIn("--branch 3.11.1 --depth 1 https://github.com/colmap/colmap.git", cmds)
-        self.assertIn("--branch v2.3.0 --depth 1 https://github.com/cdcseacave/openMVS.git", cmds)
+        self.assertIn("--branch 4.2.1 --depth 1 https://github.com/colmap/colmap.git", cmds)
+        self.assertIn("--branch v2.4.0 --depth 1 https://github.com/cdcseacave/openMVS.git", cmds)
         self.assertEqual(cmds.count("-DCMAKE_CUDA_ARCHITECTURES=89"), 2)
+        self.assertIn("-DONNX_ENABLED=ON", cmds)
+        self.assertNotIn("libfreeimage", cmds)                # COLMAP 4 lit les images par OpenImageIO
+        self.assertEqual(fn["image"].env_vars()["HOME"], "/root")
         # Pilote CUDA absent au build : stub de l'image devel pour OpenMVS seulement.
-        stub = "-DCUDA_CUDA_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
         steps = fn["image"].commands()
+        stub = "-DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
         self.assertEqual([i for i, c in enumerate(steps) if stub in c], [len(steps) - 1])
+        self.assertIn("libjxl-dev", cmds)                     # OpenMVS v2.4.0
         self.assertIn("openMVS.git", steps[-1])
+        self.assertIn("readelf", steps[-1])
+        # Modèles ONNX : chacun téléchargé dans le cache de COLMAP et vérifié par son empreinte.
+        models = [c for c in steps if "sha256sum -c" in c]
+        self.assertEqual(len(models), 1)
+        for name, sha in ns["COLMAP_MODELS"]:
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+            self.assertIn(f"-o /root/.cache/colmap/{sha}-{name} "
+                          f"https://github.com/colmap/colmap/releases/download/3.13.0/{name}", models[0])
+            self.assertIn(f"echo '{sha}  /root/.cache/colmap/{sha}-{name}' | sha256sum -c -", models[0])
 
     def test_lab_hors_forme_refuse(self):
         env = lab_env()
-        for k, v in (("LAB_GPU", "cpu"), ("LAB_GPU", "H100"),
+        for k, v in (("LAB_GPU", "cpu"), ("LAB_GPU", "H100"), ("LAB_COLMAP", "3.11.1"),
                      ("LAB_CUDA_BASE", "nvidia/cuda:12.6.3-devel-ubuntu24.04"),
                      ("LAB_COLMAP", "3.11.1;id"), ("LAB_OPENMVS", "2.3.0"),
                      ("LAB_SERVICE", "Recon"), ("LAB_MODEL_ID", "../x")):
@@ -336,7 +360,7 @@ class FakeTools:
             return 1, "ligne\n" * 10 + "X" * 3000 + "\nFIN"
         if argv[0] == "nvidia-smi":
             return 0, "NVIDIA L4\n"
-        if tool == "mapper":
+        if tool in ("mapper", "global_mapper"):
             out = Path(argv[argv.index("--output_path") + 1])
             for name, _ in self.models:
                 (out / name).mkdir()
@@ -378,8 +402,9 @@ class PipelineTests(unittest.TestCase):
         self.state.update(changes)
         return dict(self.state)
 
-    def run_pipeline(self, tools):
-        return self.ns["run_pipeline"]("a" * 32, 8192, self.job_dir, self.scratch, self.update, run=tools)
+    def run_pipeline(self, tools, bench=None):
+        return self.ns["run_pipeline"]("a" * 32, 8192, self.job_dir, self.scratch, self.update, run=tools,
+                                       bench=bench)
 
     def test_reussite(self):
         tools = FakeTools(extra_dense=("evil.sh", "scene_dense_texture.ply.bak", "scene_dense.mvs"))
@@ -394,19 +419,74 @@ class PipelineTests(unittest.TestCase):
         # Photos copiées : la liste fermée seulement, jamais le lien.
         self.assertEqual(sorted(p.name for p in (self.scratch / "images").iterdir()),
                          ["p1.jpg", "p2.jpg", "p3.png"])
-        # Commandes exactes de run_reconstruction, SIFT sur GPU, modèle le plus fourni.
+        # Sans réglages d'essai : le calcul de v1 en options COLMAP 4 (SIFT sur GPU, appariement
+        # exhaustif, cartographe incrémental, densification par défaut), modèle le plus fourni.
         cmds = {c[1] if c[0] == "colmap" else c[0]: c for c in tools.calls}
         fe = cmds["feature_extractor"]
-        self.assertEqual(fe[fe.index("--SiftExtraction.use_gpu") + 1], "1")
+        self.assertEqual(fe[fe.index("--FeatureExtraction.use_gpu") + 1], "1")
+        self.assertEqual(fe[fe.index("--FeatureExtraction.type") + 1], "SIFT")
         self.assertEqual(fe[fe.index("--SiftExtraction.max_num_features") + 1], "8192")
         self.assertEqual(fe[fe.index("--ImageReader.camera_model") + 1], "SIMPLE_RADIAL")
         em = cmds["exhaustive_matcher"]
-        self.assertEqual(em[em.index("--SiftMatching.use_gpu") + 1], "1")
+        self.assertEqual(em[em.index("--FeatureMatching.use_gpu") + 1], "1")
+        self.assertEqual(em[em.index("--FeatureMatching.type") + 1], "SIFT_BRUTEFORCE")
+        self.assertIn("mapper", cmds)
+        self.assertNotIn("global_mapper", cmds)
+        self.assertEqual(cmds["DensifyPointCloud"][2:], ["-w", str(self.scratch / "dense")])
         self.assertTrue(cmds["image_undistorter"][cmds["image_undistorter"].index("--input_path") + 1]
                         .endswith("/sparse/1"))
         self.assertEqual(cmds["model_converter"][-2:], ["--output_type", "TXT"])
         steps = [u["step"] for u in self.updates if u.get("step")]
         self.assertEqual(steps, list(self.ns["STEPS"]))
+
+    def test_reglages_d_essai(self):
+        bench = self.ns["validate_bench"]({"features": "aliked", "matcher": "lightglue", "mapper": "global",
+                                           "resolution_level": 0, "number_views": 8,
+                                           "densify_device": "cpu"})
+        tools = FakeTools()
+        res = self.run_pipeline(tools, bench)
+        self.assertEqual(res["registered"], 7)
+        cmds = {c[1] if c[0] == "colmap" else c[0]: c for c in tools.calls}
+        fe = cmds["feature_extractor"]
+        self.assertEqual(fe[fe.index("--FeatureExtraction.type") + 1], "ALIKED_N16ROT")
+        self.assertEqual(fe[fe.index("--AlikedExtraction.max_num_features") + 1], "8192")
+        self.assertNotIn("--SiftExtraction.max_num_features", fe)
+        em = cmds["exhaustive_matcher"]
+        self.assertEqual(em[em.index("--FeatureMatching.type") + 1], "ALIKED_LIGHTGLUE")
+        # Global : calibration sur une copie de la base, puis global_mapper sur cette copie.
+        db = str(self.scratch / "db.db")
+        self.assertEqual(cmds["cp"], ["cp", db, db + ".global"])
+        self.assertEqual(cmds["view_graph_calibrator"][2:], ["--database_path", db + ".global"])
+        gm = cmds["global_mapper"]
+        self.assertEqual(gm[gm.index("--database_path") + 1], db + ".global")
+        self.assertNotIn("mapper", cmds)
+        dp = cmds["DensifyPointCloud"]
+        self.assertEqual(dp[dp.index("--resolution-level") + 1], "0")
+        self.assertEqual(dp[dp.index("--number-views") + 1], "8")
+        self.assertEqual(dp[dp.index("--cuda-device") + 1], "-2")
+        self.assertEqual(list(res["timings_s"]), list(self.ns["STEPS"]))
+
+    def test_reglages_d_essai_partiels(self):
+        tools = FakeTools()
+        self.run_pipeline(tools, self.ns["validate_bench"]({"matcher": "lightglue"}))
+        cmds = {c[1] if c[0] == "colmap" else c[0]: c for c in tools.calls}
+        em = cmds["exhaustive_matcher"]
+        self.assertEqual(em[em.index("--FeatureMatching.type") + 1], "SIFT_LIGHTGLUE")
+        dp = cmds["DensifyPointCloud"]
+        self.assertNotIn("--resolution-level", dp)
+        self.assertEqual(dp[dp.index("--cuda-device") + 1], "-1")
+
+    def test_validation_bench(self):
+        v = self.ns["validate_bench"]
+        self.assertIsNone(v(None))
+        self.assertEqual(v({}), self.ns["BENCH_DEFAULT"])
+        for bad in ([], "x", {"autre": 1}, {"features": "orb"}, {"features": None},
+                    {"resolution_level": 3}, {"resolution_level": True}, {"resolution_level": "1"},
+                    {"resolution_level": 1.0}, {"features": "SIFT"},
+                    {"number_views": 13}, {"number_views": -1}, {"densify_device": "tpu"},
+                    {"mapper": "hierarchical"}, {"matcher": "loma"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                v(bad)
 
     def test_echec_etape(self):
         res = self.run_pipeline(FakeTools(fail_at="DensifyPointCloud"))
@@ -467,7 +547,7 @@ class FakeStore:
     def __init__(self):
         self.jobs = FakeDict()
         self.files = {}
-        self.spawned, self.cancelled = [], []
+        self.spawned, self.cancelled, self.warmed = [], [], 0
         self.status = {}
 
     def put_input(self, job_id, name, data):
@@ -482,9 +562,12 @@ class FakeStore:
         for k in [k for k in self.files if k.startswith(job_id + "/")]:
             del self.files[k]
 
-    def spawn(self, job_id, mnf):
-        self.spawned.append((job_id, mnf))
+    def spawn(self, job_id, mnf, bench):
+        self.spawned.append((job_id, mnf, bench))
         return f"fc-{len(self.spawned)}"
+
+    def warm(self):
+        self.warmed += 1
 
     def cancel(self, call_id):
         self.cancelled.append(call_id)
@@ -544,11 +627,37 @@ class ApiTests(unittest.TestCase):
                      {"photos": 301, "max_num_features": 4096}, {"photos": 3, "max_num_features": 1023},
                      {"photos": 3, "max_num_features": 16385}, {"photos": True, "max_num_features": 4096},
                      {"photos": 3.0, "max_num_features": 4096}, {"photos": "3", "max_num_features": 4096},
-                     {"photos": 3, "max_num_features": 4096, "autre": 1}, [], "x"):
+                     {"photos": 3, "max_num_features": 4096, "autre": 1}, [], "x",
+                     {"photos": 3, "max_num_features": 4096, "bench": {"features": "orb"}},
+                     {"photos": 3, "max_num_features": 4096, "bench": "aliked"},
+                     {"photos": 3, "max_num_features": 4096, "bench": {"x": 1}}):
             with self.subTest(body=body):
                 self.assert_detail(self.client.post("/v1/jobs", json=body), 400)
         self.assert_detail(self.client.post("/v1/jobs", content=b"{pas du json",
                                             headers={"Content-Type": "application/json"}), 400)
+
+    def test_prechauffage_a_la_creation(self):
+        self.create()
+        self.assertEqual(self.store.warmed, 1)
+        self.create()
+        self.assertEqual(self.store.warmed, 2)
+
+        def boom():
+            raise RuntimeError("pas de GPU")
+        self.store.warm = boom
+        self.create()                                    # le préchauffage n'est qu'une aide
+
+    def test_bench_transmis(self):
+        r = self.client.post("/v1/jobs", json={"photos": 3, "max_num_features": 4096,
+                                               "bench": {"features": "aliked", "matcher": "lightglue"}})
+        self.assertEqual(r.status_code, 201, r.text)
+        job = r.json()["job_id"]
+        expected = {**self.ns["BENCH_DEFAULT"], "features": "aliked", "matcher": "lightglue"}
+        self.assertEqual(self.client.get(f"/v1/jobs/{job}").json()["bench"], expected)
+        for i in range(3):
+            self.put(job, f"p{i}.jpg")
+        self.assertEqual(self.client.post(f"/v1/jobs/{job}/start").status_code, 202)
+        self.assertEqual(self.store.spawned, [(job, 4096, expected)])
 
     def test_trop_de_travaux(self):
         a, b, c = self.create(), self.create(), self.create()
@@ -613,7 +722,8 @@ class ApiTests(unittest.TestCase):
         self.put(job, "c.jpg")
         r = self.client.post(f"/v1/jobs/{job}/start")
         self.assertEqual((r.status_code, r.json()), (202, {"state": "queued"}))
-        self.assertEqual(self.store.spawned, [(job, 4096)])
+        self.assertEqual(self.store.spawned, [(job, 4096, None)])
+        self.assertIsInstance(self.store.jobs.get(job)["_queued_ts"], float)
         self.assertEqual(self.store.jobs.get("call/" + job), "fc-1")
         self.assert_detail(self.client.post(f"/v1/jobs/{job}/start"), 409)
         self.assert_detail(self.put(job, "d.jpg"), 409)
@@ -627,6 +737,7 @@ class ApiTests(unittest.TestCase):
                           body["timings_s"], body["registered"], body["gpu"], body["outputs"],
                           body["error"], body["finished_at"]),
                          ("created", 0, None, 3, 0, {}, None, None, [], None, None))
+        self.assertEqual((body["bench"], body["startup_s"]), (None, None))
         self.assertRegex(body["created_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
         self.assertFalse(any(k.startswith("_") for k in body))
         self.assert_detail(self.client.get(f"/v1/jobs/{'0' * 32}"), 404)
