@@ -315,6 +315,12 @@ class GabaritTests(unittest.TestCase):
         self.assertIn("libjxl-dev", cmds)                     # OpenMVS v2.4.0
         self.assertIn("openMVS.git", steps[-1])
         self.assertIn("readelf", steps[-1])
+        # OpenCV 4.6 d'Ubuntu 24.04 n'a pas IMWRITE_JPEGXL_QUALITY (4.11) : remplacé, et l'échec
+        # est bruyant si la ligne disparaît en amont (grep avant sed).
+        omvs = steps[-1]
+        self.assertLess(omvs.index("grep -q 'cv::IMWRITE_JPEGXL_QUALITY'"),
+                        omvs.index("s/cv::IMWRITE_JPEGXL_QUALITY/cv::IMWRITE_JPEG_QUALITY/"))
+        self.assertLess(omvs.index("IMWRITE_JPEG_QUALITY/"), omvs.index("cmake --build"))
         # Modèles ONNX : chacun téléchargé dans le cache de COLMAP et vérifié par son empreinte.
         models = [c for c in steps if "sha256sum -c" in c]
         self.assertEqual(len(models), 1)

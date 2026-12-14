@@ -200,6 +200,11 @@ _CLONE_VCG = "git clone --depth 1 https://github.com/cdcseacave/VCG.git /opt/vcg
 # ci-dessous, la construction échoue sinon.
 _BUILD_OPENMVS = (
     f"git clone --branch {LAB['LAB_OPENMVS']} --depth 1 https://github.com/cdcseacave/openMVS.git /opt/openMVS"
+    # v2.4.0 nomme cv::IMWRITE_JPEGXL_QUALITY (OpenCV >= 4.11) ; Ubuntu 24.04 fournit OpenCV 4.6.
+    # Seul usage : SaveImage(".jxl") par OpenCV, que le pipeline n'emploie pas (OpenMVS écrit
+    # ses .jxl par sa propre bibliothèque libjxl). Échec bruyant si la ligne disparaît en amont.
+    " && grep -q 'cv::IMWRITE_JPEGXL_QUALITY' /opt/openMVS/libs/Common/Types.inl"
+    " && sed -i 's/cv::IMWRITE_JPEGXL_QUALITY/cv::IMWRITE_JPEG_QUALITY/' /opt/openMVS/libs/Common/Types.inl"
     " && cmake -S /opt/openMVS -B /opt/openMVS/build -DCMAKE_BUILD_TYPE=Release -DVCG_ROOT=/opt/vcglib"
     " -DOpenMVS_USE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DOpenMVS_BUILD_VIEWER=OFF"
     " -DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
