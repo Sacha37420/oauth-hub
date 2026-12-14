@@ -494,6 +494,16 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 v(bad)
 
+    def test_validation_bench_idempotente(self):
+        # La fonction GPU revalide la forme normalisée par le serveur (None compris) : premier
+        # essai réel du lot B, tout `bench` sans resolution_level/number_views échouait d'office.
+        v = self.ns["validate_bench"]
+        for b in ({}, {"features": "aliked", "matcher": "lightglue"}, {"resolution_level": 0},
+                  {"mapper": "global", "number_views": 0}):
+            with self.subTest(b=b):
+                n = v(b)
+                self.assertEqual(v(n), n)
+
     def test_echec_etape(self):
         res = self.run_pipeline(FakeTools(fail_at="DensifyPointCloud"))
         self.assertEqual(res["state"], "failed")
