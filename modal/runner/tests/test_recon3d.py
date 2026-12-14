@@ -22,12 +22,12 @@ from .helpers import NEW_KEY_ID, TOKEN, MODAL_ROOT, Bench
 
 CAT_PATH = os.path.join(MODAL_ROOT, "catalogue.json")
 APP_PATH = os.path.join(MODAL_ROOT, "kinds", "recon3d", "app.py")
-MODEL = "colmap4-openmvs-l4"
+MODEL = "colmap4-openmvs-cu128-l4"
 I1 = {
     "kind": "recon3d",
     "gpu": "L4",
-    "cuda_base": "nvidia/cuda:12.6.3-cudnn-devel-ubuntu24.04@sha256:"
-                 "50efab398f76258daa91ceebb33b6467e40217c67ea44fb5a2cebc6be7d9cce3",
+    "cuda_base": "nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04@sha256:"
+                 "24c8e3581ea6330038b0d374920721983312627f8adbfcf390bdb4b399d280ed",
     "colmap": "4.2.1",
     "openmvs": "v2.4.0",
     "license": "bsd-3-clause (COLMAP, ALIKED), apache-2.0 (LightGlue), agpl-3.0 (OpenMVS)",
