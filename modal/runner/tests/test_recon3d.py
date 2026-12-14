@@ -310,9 +310,9 @@ class GabaritTests(unittest.TestCase):
         self.assertEqual(fn["image"].env_vars()["HOME"], "/root")
         # Pilote CUDA absent au build : stub de l'image devel pour OpenMVS seulement.
         steps = fn["image"].commands()
-        for stub in ("-DCUDA_CUDA_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so",
-                     "-DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"):
-            self.assertEqual([i for i, c in enumerate(steps) if stub in c], [len(steps) - 1])
+        stub = "-DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
+        self.assertEqual([i for i, c in enumerate(steps) if stub in c], [len(steps) - 1])
+        self.assertIn("libjxl-dev", cmds)                     # OpenMVS v2.4.0
         self.assertIn("openMVS.git", steps[-1])
         self.assertIn("readelf", steps[-1])
         # Modèles ONNX : chacun téléchargé dans le cache de COLMAP et vérifié par son empreinte.

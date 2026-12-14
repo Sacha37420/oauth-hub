@@ -176,6 +176,7 @@ _APT_OPENMVS = (
     "libpng-dev libjpeg-dev libtiff-dev libglu1-mesa-dev libglew-dev libglfw3-dev "
     "libboost-iostreams-dev libboost-serialization-dev libboost-thread-dev "
     "libopencv-dev libgmp-dev libmpfr-dev zlib1g-dev python3-dev libnanoflann-dev "
+    "libjxl-dev pkg-config "   # OpenMVS v2.4.0 : libjxl obligatoire (libs/IO, pkg-config)
     "&& rm -rf /var/lib/apt/lists/*"
 )
 _BUILD_EIGEN = (
@@ -192,16 +193,15 @@ _CLONE_VCG = "git clone --depth 1 https://github.com/cdcseacave/VCG.git /opt/vcg
 # (Le correctif formatTime de v2.3.0 est dans OpenMVS depuis v2.4.0.)
 # Pilote CUDA : le build Modal n'a pas de GPU, donc pas de libcuda.so ; la génération échoue si le
 # pilote reste introuvable (libs/MVS lie CUDA::cuda_driver). On désigne le stub de l'image devel
-# (SONAME libcuda.so.1, résolu au run par le pilote de Modal), sous ses deux noms de variable
-# (FindCUDAToolkit : CUDA_cuda_driver_LIBRARY ; ancien FindCUDA : CUDA_CUDA_LIBRARY). Lien par chemin
-# complet : aucun LIBRARY_PATH nécessaire. `cmake --install` remplace le RPATH de l'arbre de build
+# (SONAME libcuda.so.1, résolu au run par le pilote de Modal) par la variable de FindCUDAToolkit,
+# `CUDA_cuda_driver_LIBRARY` (v2.4.0 n'utilise plus l'ancien FindCUDA ni `CUDA_CUDA_LIBRARY` ;
+# génération vérifiée sur la base épinglée). Lien par chemin complet : aucun LIBRARY_PATH nécessaire. `cmake --install` remplace le RPATH de l'arbre de build
 # par CMAKE_INSTALL_RPATH (vide) : les binaires installés ne pointent pas vers stubs/ — vérifié
 # ci-dessous, la construction échoue sinon.
 _BUILD_OPENMVS = (
     f"git clone --branch {LAB['LAB_OPENMVS']} --depth 1 https://github.com/cdcseacave/openMVS.git /opt/openMVS"
     " && cmake -S /opt/openMVS -B /opt/openMVS/build -DCMAKE_BUILD_TYPE=Release -DVCG_ROOT=/opt/vcglib"
     " -DOpenMVS_USE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DOpenMVS_BUILD_VIEWER=OFF"
-    " -DCUDA_CUDA_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
     " -DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
     " -DOpenMVS_USE_BREAKPAD=OFF -DOpenMVS_USE_PYTHON=OFF -DOpenMVS_ENABLE_TESTS=OFF"
     " -DCMAKE_INSTALL_PREFIX=/usr/local"
