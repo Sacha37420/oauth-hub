@@ -111,6 +111,8 @@ def validate_bench(bench):
         raise ValueError("bench")
     out = dict(BENCH_DEFAULT)
     for k, v in bench.items():
+        if v is None and BENCH_DEFAULT[k] is None:
+            continue    # forme normalisée relue (fonction GPU) : idempotente
         if not any(type(v) is type(x) and v == x for x in BENCH[k]):   # 1.0, True ≠ 1
             raise ValueError("bench")
         out[k] = v
