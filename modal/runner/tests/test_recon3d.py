@@ -22,7 +22,7 @@ from .helpers import NEW_KEY_ID, TOKEN, MODAL_ROOT, Bench
 
 CAT_PATH = os.path.join(MODAL_ROOT, "catalogue.json")
 APP_PATH = os.path.join(MODAL_ROOT, "kinds", "recon3d", "app.py")
-MODEL = "colmap4-openmvs-cu128-l4"
+MODEL = "colmap4-aliked-openmvs-cu128-l4"
 I1 = {
     "kind": "recon3d",
     "gpu": "L4",
@@ -311,24 +311,34 @@ class GabaritTests(unittest.TestCase):
         # Pilote CUDA absent au build : stub de l'image devel pour OpenMVS seulement.
         steps = fn["image"].commands()
         stub = "-DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so"
-        self.assertEqual([i for i, c in enumerate(steps) if stub in c], [len(steps) - 1])
+        self.assertEqual([i for i, c in enumerate(steps) if stub in c], [len(steps) - 2])
         self.assertIn("libjxl-dev", cmds)                     # OpenMVS v2.4.0
-        self.assertIn("openMVS.git", steps[-1])
-        self.assertIn("readelf", steps[-1])
+        self.assertIn("openMVS.git", steps[-2])
+        self.assertIn("readelf", steps[-2])
         # OpenCV 4.6 d'Ubuntu 24.04 n'a pas IMWRITE_JPEGXL_QUALITY (4.11) : remplacé, et l'échec
         # est bruyant si la ligne disparaît en amont (grep avant sed).
-        omvs = steps[-1]
+        omvs = steps[-2]
         self.assertLess(omvs.index("grep -q 'cv::IMWRITE_JPEGXL_QUALITY'"),
                         omvs.index("s/cv::IMWRITE_JPEGXL_QUALITY/cv::IMWRITE_JPEG_QUALITY/"))
         self.assertLess(omvs.index("IMWRITE_JPEG_QUALITY/"), omvs.index("cmake --build"))
         # Modèles ONNX : chacun téléchargé dans le cache de COLMAP et vérifié par son empreinte.
         models = [c for c in steps if "sha256sum -c" in c]
-        self.assertEqual(len(models), 1)
+        self.assertEqual(len(models), 2)
         for name, sha in ns["COLMAP_MODELS"]:
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
             self.assertIn(f"-o /root/.cache/colmap/{sha}-{name} "
                           f"https://github.com/colmap/colmap/releases/download/3.13.0/{name}", models[0])
             self.assertIn(f"echo '{sha}  /root/.cache/colmap/{sha}-{name}' | sha256sum -c -", models[0])
+        # Vocabulaire ALIKED : dernière couche, à part de la compilation (cache des couches
+        # précédentes gardé), vérifié par son empreinte, désigné par le chemin que lit le calcul.
+        runs = [st for st in fn["image"].steps if st[0] == "run_commands"]
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[1][1], (ns["_FETCH_VOCAB"],))
+        name, sha = ns["COLMAP_VOCAB"]
+        self.assertEqual(name, "vocab_tree_faiss_flickr100K_words64K_aliked_n16rot.bin")
+        self.assertEqual(ns["COLMAP_VOCAB_PATH"], f"/root/.cache/colmap/{sha}-{name}")
+        self.assertIn(f"https://github.com/colmap/colmap/releases/download/3.13.0/{name}", steps[-1])
+        self.assertIn(f"echo '{sha}  /root/.cache/colmap/{sha}-{name}' | sha256sum -c -", steps[-1])
 
     def test_lab_hors_forme_refuse(self):
         env = lab_env()
@@ -425,20 +435,26 @@ class PipelineTests(unittest.TestCase):
         # Photos copiées : la liste fermée seulement, jamais le lien.
         self.assertEqual(sorted(p.name for p in (self.scratch / "images").iterdir()),
                          ["p1.jpg", "p2.jpg", "p3.png"])
-        # Sans réglages d'essai : le calcul de v1 en options COLMAP 4 (SIFT sur GPU, appariement
-        # exhaustif, cartographe incrémental, densification par défaut), modèle le plus fourni.
+        # Sans réglages d'essai : le calcul retenu au lot C (ALIKED + LightGlue sur GPU, paires par
+        # vocabulaire visuel, cartographe incrémental, densification CPU niveau 1 / 8 vues).
         cmds = {c[1] if c[0] == "colmap" else c[0]: c for c in tools.calls}
         fe = cmds["feature_extractor"]
         self.assertEqual(fe[fe.index("--FeatureExtraction.use_gpu") + 1], "1")
-        self.assertEqual(fe[fe.index("--FeatureExtraction.type") + 1], "SIFT")
-        self.assertEqual(fe[fe.index("--SiftExtraction.max_num_features") + 1], "8192")
+        self.assertEqual(fe[fe.index("--FeatureExtraction.type") + 1], "ALIKED_N16ROT")
+        self.assertEqual(fe[fe.index("--AlikedExtraction.max_num_features") + 1], "8192")
         self.assertEqual(fe[fe.index("--ImageReader.camera_model") + 1], "SIMPLE_RADIAL")
-        em = cmds["exhaustive_matcher"]
-        self.assertEqual(em[em.index("--FeatureMatching.use_gpu") + 1], "1")
-        self.assertEqual(em[em.index("--FeatureMatching.type") + 1], "SIFT_BRUTEFORCE")
+        self.assertNotIn("exhaustive_matcher", cmds)
+        vm = cmds["vocab_tree_matcher"]
+        self.assertEqual(vm[vm.index("--FeatureMatching.use_gpu") + 1], "1")
+        self.assertEqual(vm[vm.index("--FeatureMatching.type") + 1], "ALIKED_LIGHTGLUE")
+        self.assertEqual(vm[vm.index("--VocabTreeMatching.vocab_tree_path") + 1],
+                         self.ns["COLMAP_VOCAB_PATH"])
+        self.assertEqual(vm[vm.index("--VocabTreeMatching.num_images") + 1], "20")
         self.assertIn("mapper", cmds)
         self.assertNotIn("global_mapper", cmds)
-        self.assertEqual(cmds["DensifyPointCloud"][2:], ["-w", str(self.scratch / "dense")])
+        self.assertEqual(cmds["DensifyPointCloud"][2:],
+                         ["-w", str(self.scratch / "dense"), "--resolution-level", "1",
+                          "--number-views", "8", "--cuda-device", "-2"])
         self.assertTrue(cmds["image_undistorter"][cmds["image_undistorter"].index("--input_path") + 1]
                         .endswith("/sparse/1"))
         self.assertEqual(cmds["model_converter"][-2:], ["--output_type", "TXT"])
@@ -447,8 +463,8 @@ class PipelineTests(unittest.TestCase):
 
     def test_reglages_d_essai(self):
         bench = self.ns["validate_bench"]({"features": "aliked", "matcher": "lightglue", "mapper": "global",
-                                           "resolution_level": 0, "number_views": 8,
-                                           "densify_device": "cpu"})
+                                           "pairing": "exhaustive", "resolution_level": 0,
+                                           "number_views": 8, "densify_device": "cpu"})
         tools = FakeTools()
         res = self.run_pipeline(tools, bench)
         self.assertEqual(res["registered"], 7)
@@ -474,13 +490,24 @@ class PipelineTests(unittest.TestCase):
 
     def test_reglages_d_essai_partiels(self):
         tools = FakeTools()
-        self.run_pipeline(tools, self.ns["validate_bench"]({"matcher": "lightglue"}))
+        self.run_pipeline(tools, self.ns["validate_bench"]({"vocab_num_images": 40,
+                                                            "densify_device": "gpu"}))
+        cmds = {c[1] if c[0] == "colmap" else c[0]: c for c in tools.calls}
+        vm = cmds["vocab_tree_matcher"]
+        self.assertEqual(vm[vm.index("--FeatureMatching.type") + 1], "ALIKED_LIGHTGLUE")
+        self.assertEqual(vm[vm.index("--VocabTreeMatching.num_images") + 1], "40")
+        dp = cmds["DensifyPointCloud"]
+        self.assertEqual(dp[dp.index("--resolution-level") + 1], "1")
+        self.assertEqual(dp[dp.index("--cuda-device") + 1], "-1")
+
+    def test_reglages_d_essai_sift(self):
+        # SIFT : appariement exhaustif à demander (aucun vocabulaire SIFT dans l'image).
+        tools = FakeTools()
+        self.run_pipeline(tools, self.ns["validate_bench"]({"features": "sift", "matcher": "bruteforce",
+                                                            "pairing": "exhaustive"}))
         cmds = {c[1] if c[0] == "colmap" else c[0]: c for c in tools.calls}
         em = cmds["exhaustive_matcher"]
-        self.assertEqual(em[em.index("--FeatureMatching.type") + 1], "SIFT_LIGHTGLUE")
-        dp = cmds["DensifyPointCloud"]
-        self.assertNotIn("--resolution-level", dp)
-        self.assertEqual(dp[dp.index("--cuda-device") + 1], "-1")
+        self.assertEqual(em[em.index("--FeatureMatching.type") + 1], "SIFT_BRUTEFORCE")
 
     def test_validation_bench(self):
         v = self.ns["validate_bench"]
@@ -490,7 +517,10 @@ class PipelineTests(unittest.TestCase):
                     {"resolution_level": 3}, {"resolution_level": True}, {"resolution_level": "1"},
                     {"resolution_level": 1.0}, {"features": "SIFT"},
                     {"number_views": 13}, {"number_views": -1}, {"densify_device": "tpu"},
-                    {"mapper": "hierarchical"}, {"matcher": "loma"}):
+                    {"mapper": "hierarchical"}, {"matcher": "loma"}, {"pairing": "sequential"},
+                    {"vocab_num_images": 100}, {"vocab_num_images": 20.0},
+                    {"features": "sift"}, {"features": "sift", "pairing": "vocab_tree"},
+                    {"resolution_level": None}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 v(bad)
 
@@ -499,7 +529,8 @@ class PipelineTests(unittest.TestCase):
         # essai réel du lot B, tout `bench` sans resolution_level/number_views échouait d'office.
         v = self.ns["validate_bench"]
         for b in ({}, {"features": "aliked", "matcher": "lightglue"}, {"resolution_level": 0},
-                  {"mapper": "global", "number_views": 0}):
+                  {"mapper": "global", "number_views": 0}, {"features": "sift", "pairing": "exhaustive"},
+                  {"vocab_num_images": 50}):
             with self.subTest(b=b):
                 n = v(b)
                 self.assertEqual(v(n), n)

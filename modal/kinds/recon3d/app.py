@@ -22,8 +22,9 @@ conteneur GPU démarre pendant le dépôt des photos, et `reconstruct` le repren
 `max_containers=1`, `scaledown_window` = GPU_IDLE_S). L'état porte `startup_s` : attente entre le
 lancement et le début du calcul, et si le conteneur était prêt avant (`warmed`).
 
-Réglages d'essai (`bench`, v3) : réservés au banc ; sans eux, le calcul est celui de v1 (SIFT,
-appariement exhaustif, cartographe incrémental, densification par défaut).
+Réglages d'essai (`bench`, v3) : réservés au banc ; sans eux, le calcul est celui retenu au lot C
+de l'étude v2 (BENCH_DEFAULT : points ALIKED, LightGlue, paires choisies par vocabulaire visuel,
+cartographe incrémental, densification sur CPU au niveau 1 et 8 vues).
 
 Dictionnaire : clé `<job_id>` = l'état (champs publics + `_inputs`, `_max_num_features`,
 `_queued_ts`) ; clé
@@ -90,17 +91,22 @@ STATE_FIELDS = ("job_id", "state", "progress", "step", "message", "photos", "rec
                 "timings_s", "registered", "gpu", "outputs", "error", "created_at", "finished_at",
                 "bench", "startup_s")
 
-# Réglages d'essai (contrat v3) : liste fermée, chaque champ facultatif. Valeur par défaut = calcul v1.
+# Réglages d'essai (contrat v3) : liste fermée, chaque champ facultatif. Valeur par défaut = calcul
+# de production, retenu au lot C de l'étude v2 d'après les mesures des lots B et B'
+# (chantiers/atelier-3d-modal/lot0/RESULTATS.md).
 BENCH = {
     "features": ("sift", "aliked"),
     "matcher": ("bruteforce", "lightglue"),
+    "pairing": ("exhaustive", "vocab_tree"),         # vocab_tree : points ALIKED seulement
+    "vocab_num_images": (10, 15, 20, 25, 30, 40, 50),
     "mapper": ("incremental", "global"),
     "resolution_level": (0, 1, 2),
     "number_views": tuple(range(0, 13)),
     "densify_device": ("gpu", "cpu"),
 }
-BENCH_DEFAULT = {"features": "sift", "matcher": "bruteforce", "mapper": "incremental",
-                 "resolution_level": None, "number_views": None, "densify_device": "gpu"}
+BENCH_DEFAULT = {"features": "aliked", "matcher": "lightglue", "pairing": "vocab_tree",
+                 "vocab_num_images": 20, "mapper": "incremental", "resolution_level": 1,
+                 "number_views": 8, "densify_device": "cpu"}
 
 
 def validate_bench(bench):
@@ -116,6 +122,8 @@ def validate_bench(bench):
         if not any(type(v) is type(x) and v == x for x in BENCH[k]):   # 1.0, True ≠ 1
             raise ValueError("bench")
         out[k] = v
+    if out["pairing"] == "vocab_tree" and out["features"] != "aliked":
+        raise ValueError("bench")     # seul le vocabulaire ALIKED est dans l'image
     return out
 CALL_PREFIX = "call/"
 
@@ -173,6 +181,16 @@ _FETCH_MODELS = " && ".join(
        f" && echo '{sha}  {COLMAP_CACHE}/{sha}-{name}' | sha256sum -c -"
        for name, sha in COLMAP_MODELS]
 )
+# Vocabulaire visuel ALIKED (COLMAP 4.2.1, src/colmap/retrieval/resources.h) : choisit les paires de
+# photos à comparer au lieu de toutes les paires. Couche à part, après la compilation : l'ajouter
+# n'invalide pas le cache des étapes précédentes. Désigné par son chemin : rien n'est téléchargé
+# pendant le calcul.
+COLMAP_VOCAB = ("vocab_tree_faiss_flickr100K_words64K_aliked_n16rot.bin",
+                "8b2f9bdc44ca7204d8543bb3adab4c03ba9336c84ef41220b5007991036f075e")
+COLMAP_VOCAB_PATH = f"{COLMAP_CACHE}/{COLMAP_VOCAB[1]}-{COLMAP_VOCAB[0]}"
+_FETCH_VOCAB = (f"mkdir -p {COLMAP_CACHE}"
+                f" && curl -fsSL -o {COLMAP_VOCAB_PATH} {COLMAP_MODELS_URL}{COLMAP_VOCAB[0]}"
+                f" && echo '{COLMAP_VOCAB[1]}  {COLMAP_VOCAB_PATH}' | sha256sum -c -")
 _APT_OPENMVS = (
     "apt-get update && apt-get install -y --no-install-recommends "
     "libpng-dev libjpeg-dev libtiff-dev libglu1-mesa-dev libglew-dev libglfw3-dev "
@@ -227,6 +245,7 @@ recon_image = (
     .entrypoint([])
     .env({"DEBIAN_FRONTEND": "noninteractive", "HOME": "/root"})
     .run_commands(*BUILD_COMMANDS)
+    .run_commands(_FETCH_VOCAB)
     .env(LAB)
 )
 
@@ -663,7 +682,7 @@ class StepFailed(Exception):
 
 
 def colmap_argv(step, db, images, out, max_num_features, bench):
-    """Commandes COLMAP 4 d'une étape (liste de commandes). `bench` normalisé ou None (calcul v1)."""
+    """Commandes COLMAP 4 d'une étape (liste de commandes). `bench` normalisé, ou None (BENCH_DEFAULT)."""
     b = bench or BENCH_DEFAULT
     if step == "feature_extractor":
         argv = ["colmap", "feature_extractor", "--database_path", db, "--image_path", images,
@@ -674,11 +693,16 @@ def colmap_argv(step, db, images, out, max_num_features, bench):
                             "--AlikedExtraction.max_num_features", max_num_features]]
         return [argv + ["--FeatureExtraction.type", "SIFT",
                         "--SiftExtraction.max_num_features", max_num_features]]
-    if step == "exhaustive_matcher":
+    if step == "exhaustive_matcher":    # nom d'étape du contrat (I3), quel que soit l'appariement
         kind = {"sift": "SIFT", "aliked": "ALIKED"}[b["features"]]
         how = {"bruteforce": "BRUTEFORCE", "lightglue": "LIGHTGLUE"}[b["matcher"]]
-        return [["colmap", "exhaustive_matcher", "--database_path", db,
-                 "--FeatureMatching.use_gpu", "1", "--FeatureMatching.type", f"{kind}_{how}"]]
+        common = ["--database_path", db, "--FeatureMatching.use_gpu", "1",
+                  "--FeatureMatching.type", f"{kind}_{how}"]
+        if b["pairing"] == "vocab_tree":
+            return [["colmap", "vocab_tree_matcher", *common,
+                     "--VocabTreeMatching.vocab_tree_path", COLMAP_VOCAB_PATH,
+                     "--VocabTreeMatching.num_images", b["vocab_num_images"]]]
+        return [["colmap", "exhaustive_matcher", *common]]
     if step == "mapper":
         if b["mapper"] == "global":
             # view_graph_calibrator modifie la base : il travaille sur une copie (doc de COLMAP 4).
@@ -693,16 +717,11 @@ def colmap_argv(step, db, images, out, max_num_features, bench):
 
 
 def densify_argv(scene, dense, bench):
-    """DensifyPointCloud : réglages par défaut d'OpenMVS sans `bench` (calcul v1)."""
-    argv = ["DensifyPointCloud", scene, "-w", dense]
-    if bench is None:
-        return argv
-    if bench["resolution_level"] is not None:
-        argv += ["--resolution-level", bench["resolution_level"]]
-    if bench["number_views"] is not None:
-        argv += ["--number-views", bench["number_views"]]
-    argv += ["--cuda-device", -1 if bench["densify_device"] == "gpu" else -2]
-    return argv
+    """DensifyPointCloud : `bench` normalisé, ou None (BENCH_DEFAULT)."""
+    b = bench or BENCH_DEFAULT
+    return ["DensifyPointCloud", scene, "-w", dense,
+            "--resolution-level", b["resolution_level"], "--number-views", b["number_views"],
+            "--cuda-device", -1 if b["densify_device"] == "gpu" else -2]
 
 
 def run_pipeline(job_id, max_num_features, job_dir, scratch, update, run=None, bench=None):
