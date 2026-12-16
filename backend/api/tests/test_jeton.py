@@ -263,6 +263,17 @@ class RenouvellementTests(HubTestCase):
                 self.assertNotIn(RENOUV_ALICE, journal.output[0])
         self.assertEqual(Connection.objects.get().access_token, JETON_ALICE)
 
+    def test_renouvellement_dont_la_reponse_n_est_pas_un_objet(self):
+        """Réponse JSON qui n'est pas un objet : 409 comme un refus, pas 500."""
+        self.expire_dans(-10)
+        self.http_post.side_effect = None
+        self.http_post.return_value = reponse(200, ['pas', 'un', 'objet'])
+        with self.assertLogs('api.views', level='WARNING'):
+            resp = self.get('/api/providers/forge/token/', self.alice)
+        self.assertEqual(resp.status_code, 409)
+        self.assertNotIn(JETON_ALICE, resp.content.decode())
+        self.assertEqual(Connection.objects.get().access_token, JETON_ALICE)
+
 
 class JournalEnServiceTests(HubTestCase):
     """La remise est journalisée en `INFO` : ce niveau doit sortir en service,

@@ -93,15 +93,16 @@
         }
 
         <div class="actions">
-          @if (p.is_configured) {
-            @if (connectionOf(p.slug)) {
+          @if (connectionOf(p.slug)) {
+            @if (p.is_configured) {
               <button type="button" class="btn" (click)="connect(p.slug)">Reconnecter</button>
-              <button type="button" class="btn btn-danger" (click)="disconnect(p.slug)">Délier</button>
-            } @else {
-              <button type="button" class="btn btn-primary" (click)="connect(p.slug)">
-                Relier mon compte {{ p.display_name }}
-              </button>
             }
+            <!-- Délier reste possible sur un site désactivé ou à configurer : le jeton est à l'utilisateur. -->
+            <button type="button" class="btn btn-danger" (click)="disconnect(p.slug)">Délier</button>
+          } @else if (p.is_configured) {
+            <button type="button" class="btn btn-primary" (click)="connect(p.slug)">
+              Relier mon compte {{ p.display_name }}
+            </button>
           }
           @if (isVaultAdmin() && editing() !== p.slug) {
             <button type="button" class="btn btn-ghost" (click)="startEdit(p)">Modifier</button>
