@@ -94,7 +94,13 @@ export class ProvidersComponent implements OnInit {
                 this.loading.set(false);
                 done?.();
               },
-              error: () => { this.loading.set(false); },
+              error: (err) => {
+                this.loading.set(false);
+                this.error.set(
+                  `Impossible de charger vos connexions (${err.status ?? 'réseau'}) : `
+                  + "l'état « Relié » affiché peut être faux. Rechargez la page.",
+                );
+              },
             });
           },
           error: (err) => {

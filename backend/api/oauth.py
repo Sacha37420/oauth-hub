@@ -146,6 +146,10 @@ def _post_token(provider: Provider, data: dict) -> TokenResponse:
         raise OAuthError(
             f'Réponse illisible du site (HTTP {response.status_code}).'
         ) from exc
+    if not isinstance(payload, dict):
+        # JSON valide mais pas un objet (liste, chaîne…) : `payload.get` lèverait
+        # une AttributeError, donc une erreur 500 au lieu d'un échec lisible.
+        raise OAuthError(f'Réponse illisible du site (HTTP {response.status_code}).')
 
     if response.status_code >= 400:
         raise OAuthError(
