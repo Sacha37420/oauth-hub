@@ -105,7 +105,7 @@ BENCH = {
     "densify_device": ("gpu", "cpu"),
 }
 BENCH_DEFAULT = {"features": "aliked", "matcher": "lightglue", "pairing": "vocab_tree",
-                 "vocab_num_images": 20, "mapper": "incremental", "resolution_level": 1,
+                 "vocab_num_images": 40, "mapper": "incremental", "resolution_level": 1,
                  "number_views": 8, "densify_device": "cpu"}
 
 

@@ -22,7 +22,7 @@ from .helpers import NEW_KEY_ID, TOKEN, MODAL_ROOT, Bench
 
 CAT_PATH = os.path.join(MODAL_ROOT, "catalogue.json")
 APP_PATH = os.path.join(MODAL_ROOT, "kinds", "recon3d", "app.py")
-MODEL = "colmap4-aliked-openmvs-cu128-l4"
+MODEL = "colmap4-aliked40-openmvs-cu128-l4"
 I1 = {
     "kind": "recon3d",
     "gpu": "L4",
@@ -449,7 +449,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(vm[vm.index("--FeatureMatching.type") + 1], "ALIKED_LIGHTGLUE")
         self.assertEqual(vm[vm.index("--VocabTreeMatching.vocab_tree_path") + 1],
                          self.ns["COLMAP_VOCAB_PATH"])
-        self.assertEqual(vm[vm.index("--VocabTreeMatching.num_images") + 1], "20")
+        self.assertEqual(vm[vm.index("--VocabTreeMatching.num_images") + 1], "40")
         self.assertIn("mapper", cmds)
         self.assertNotIn("global_mapper", cmds)
         self.assertEqual(cmds["DensifyPointCloud"][2:],
