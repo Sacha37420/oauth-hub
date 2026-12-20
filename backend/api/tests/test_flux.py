@@ -480,6 +480,19 @@ class RetourTests(HubTestCase):
                 self.assertErreur(resp, 'exchange_failed')
                 self.assertEqual(Connection.objects.count(), 0)
 
+    def test_reponse_de_jeton_qui_n_est_pas_un_objet(self):
+        """Un JSON valide mais qui n'est pas un objet (liste, chaîne) donne un
+        échec lisible, pas une erreur 500 sur la page de retour."""
+        for nom, corps in {'liste': ['pas', 'un', 'objet'], 'chaine': 'texte'}.items():
+            with self.subTest(cas=nom):
+                state = self.depart()
+                self.http_post.reset_mock(return_value=True, side_effect=True)
+                self.http_post.configure_mock(return_value=reponse(200, corps))
+                with self.assertLogs('api.views', level='WARNING'):
+                    resp = self.retour(state=state, code='c')
+                self.assertErreur(resp, 'exchange_failed')
+                self.assertEqual(Connection.objects.count(), 0)
+
     # ── Qui reçoit le jeton ───────────────────────────────────────────────────
     def test_le_jeton_va_a_celui_qui_a_demarre_pas_a_celui_qui_revient(self):
         """Le retour n'a aucune identité : rien dans la requête de callback ne
