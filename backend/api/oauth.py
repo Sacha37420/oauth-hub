@@ -103,7 +103,7 @@ def _parse_token_payload(payload: dict) -> TokenResponse:
     if expires_in:
         try:
             expires_at = timezone.now() + timedelta(seconds=int(expires_in))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             # Un site qui renvoie un `expires_in` non numérique est hors norme ;
             # on préfère traiter le jeton comme non-expirant plutôt que de faire
             # échouer une connexion par ailleurs valide.
