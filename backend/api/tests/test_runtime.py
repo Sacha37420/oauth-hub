@@ -31,7 +31,7 @@ class RuntimeTests(IaTestCase):
         avant = self.pret().updated_at
         r = self.get(URL, self.alice_craft)
         self.assertEqual((r.status_code, r['Cache-Control']), (200, 'no-store'))
-        self.assertEqual(r.json(), {'app': 'craft-lab', 'services': None, 'error_code': None,
+        self.assertEqual(r.json(), {'app': 'craft-lab', 'provider': 'modal', 'services': None, 'error_code': None,
                                     'checked_at': None, 'refreshing': True})
         corps = self.get(URL, self.alice_craft).json()
         self.assertEqual(corps['services'], {'chat': DEMARRE, 'image': REPOS})

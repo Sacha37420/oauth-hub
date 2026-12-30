@@ -657,6 +657,9 @@ class RuntimeView(APIView):
         definition = _app_or_404(app)
         if definition is None:
             return _err(404, 'not_found')
+        choice = _choice(definition, user.sub)
+        if choice is not None:
+            return self._relayed(app, user.sub, definition, choice.provider)
         provider = definition.provider
         act = _sync(Activation.objects.select_related('provider').filter(
             provider=provider, app=app, owner_sub=user.sub).first())
@@ -667,9 +670,22 @@ class RuntimeView(APIView):
             return _err(409, 'not_configured', manage_url=KEYS_URL)
         self._refresh(act, cred, definition)
         return _no_store(Response({
-            'app': app, 'services': act.runtime, 'error_code': act.runtime_error or None,
+            'app': app, 'provider': provider.pk, 'services': act.runtime, 'error_code': act.runtime_error or None,
             'checked_at': act.runtime_at.isoformat() if act.runtime_at else None,
             'refreshing': bool(act.runtime_job_id),
+        }))
+
+    @staticmethod
+    def _relayed(app: str, sub: str, definition: AppDefinition, provider: Provider) -> Response:
+        """Fournisseur relayé : rien à démarrer, il est prêt dès que la clé du compte est posée."""
+        cred = UserCredential.objects.filter(provider=provider, owner_sub=sub).first()
+        if cred is None or cred.refused:
+            return _err(409, 'not_ready', state='error' if cred else None, manage_url=AI_URL)
+        ready = {'state': 'ready', 'phase': None, 'since': None, 'error': None}
+        return _no_store(Response({
+            'app': app, 'provider': provider.pk,
+            'services': {s['name']: ready for s in definition.definition['services']},
+            'error_code': None, 'checked_at': timezone.now().isoformat(), 'refreshing': False,
         }))
 
     @staticmethod
