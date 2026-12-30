@@ -37,6 +37,7 @@ export class AppComponent {
     { path: '/trusted-clients', label: 'Apps autorisées', abbr: 'Ap' },
     { path: '/keys',      label: 'Mes clés',    abbr: 'Cl' },
     { path: '/ai',        label: 'Mes IA',      abbr: 'IA' },
+    { path: '/email',     label: 'Mon email',   abbr: 'Em' },
     { path: '/profile',   label: 'Profil',      abbr: 'Pr' },
   ];
 

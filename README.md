@@ -692,6 +692,75 @@ La documentation interactive (`/api/docs/`, `/api/schema/`) n'existe qu'en `DEBU
 
 ---
 
+## Envoi d'emails — un compte SMTP par personne
+
+Chacun pose **son** compte d'envoi dans « Mon email » (`/email`). Une app ne reçoit jamais de mot de
+passe : elle demande l'envoi à oauth-hub, qui choisit le compte dans cet ordre :
+
+1. `user` — la personne connectée, si l'app joint son jeton ;
+2. `owner` — le propriétaire de l'app (commande publique, tâche de fond) ;
+3. `fallback` — le compte de repli du lab, posé par `admins`.
+
+On passe au suivant quand il n'y a **pas** de compte, jamais quand un compte existe et échoue :
+l'email partirait sinon d'une autre adresse sans que personne le sache.
+
+### Pour une app
+
+Un membre d'`admins` l'autorise dans « Mon email » (nom de l'app et uid du propriétaire). L'app a
+besoin d'un compte de service `<app>-admin` (`.keycloak-service-account-roles`, vide s'il ne sert
+qu'à cela). Appel **depuis son backend**, par `http://oauth-hub-backend:8000` :
+
+```
+POST /api/mail/send
+Authorization: Bearer <jeton client_credentials de <app>-admin>
+X-Lab-User-Token: <jeton Keycloak de la personne connectée>      (facultatif)
+
+{"to": ["client@exemple.fr"], "subject": "Votre facture", "text": "…",
+ "html": "<p>…</p>", "from_name": "Mon app", "reply_to": "moi@exemple.fr",
+ "attachments": [{"name": "facture.pdf", "type": "application/pdf", "content": "<base64>"}]}
+```
+
+`to` (20 au plus, visibles entre eux), `subject` et `text` sont obligatoires ; 5 pièces jointes et
+5 Mo au plus. L'envoi est synchrone, 60 s au plus. Réponses :
+
+| Code | Corps | Sens |
+|---|---|---|
+| `200` | `{"sent": true, "source": "user\|owner\|fallback", "refused": []}` | Parti ; `refused` : adresses refusées par le serveur quand d'autres ont été acceptées |
+| `400` | `{"detail", "code": "invalid", "field"}` | Message invalide |
+| `401`/`403` | `{"detail"}` | App non autorisée ou suspendue, ou jeton d'une personne au lieu du compte de service |
+| `403` | `{"detail", "code": "user_token_invalid"}` | `X-Lab-User-Token` expiré, ou émis pour une autre app |
+| `409` | `{"detail", "code": "no_smtp", "manage_url"}` | Aucun des trois comptes n'existe |
+| `413` | `{"detail", "code": "too_large"}` | Requête de plus de 8 Mo |
+| `429` | `{"detail", "code": "rate_limited"}` | `OAUTH_HUB_MAIL_MAX_PER_HOUR` atteint |
+| `502` | `{"detail", "code": "smtp_error", "source", "manage_url"}` | Le serveur SMTP a refusé ; `detail` ne porte aucun secret |
+
+### Règles à garder
+
+- **Le jeton d'une personne n'ouvre pas l'envoi** : le navigateur le détient, donc tout membre du lab
+  pourrait écrire à n'importe qui avec le compte du propriétaire ou du lab. Il n'est qu'une preuve
+  jointe par le backend, et il empêche une app d'envoyer au nom d'un absent.
+- **Changer de serveur, de port, de sécurité ou d'identifiant oblige à ressaisir le mot de passe** :
+  sinon, qui modifie le compte de repli pourrait se le faire envoyer.
+- **Seul un serveur joignable par Internet est accepté** (adresse contrôlée puis épinglée).
+- L'email d'essai ne part qu'à l'adresse du compte qui le demande, une fois toutes les 30 s.
+- Le journal (`mail_log`, 90 jours) ne porte ni destinataire, ni objet, ni contenu.
+
+### Routes de l'interface
+
+| Méthode | Chemin | Qui |
+|---|---|---|
+| `GET`, `PUT`, `DELETE` | `/api/smtp/` | tous, son propre compte |
+| `POST` | `/api/smtp/test` | tous |
+| `PUT`, `DELETE` | `/api/smtp/fallback/` | `admins` |
+| `POST` | `/api/smtp/fallback/test` | `admins` |
+| `GET` | `/api/smtp/apps/` | `admins` |
+| `PUT`, `DELETE` | `/api/smtp/apps/<app>/` | `admins` |
+
+Les écritures ne sont acceptées que depuis l'interface d'oauth-hub.
+
+**Pas encore fait** : aucune app n'envoie par cette route, et « mot de passe oublié » utilise toujours
+le SMTP écrit dans Keycloak depuis `sso-lab/.env`.
+
 ## Sécurité
 
 ### Cloisonnement
@@ -779,6 +848,8 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 |---|---|
 | `OAUTH_HUB_ENCRYPTION_KEY` | Clé Fernet du coffre. Générée par `init-secrets.sh`, jamais régénérée. |
 | `OAUTH_HUB_ADMIN_GROUPS` | Groupes autorisés à modifier les identifiants (défaut `developers`). |
+| `OAUTH_HUB_LAB_ADMIN_GROUPS` | Administrateurs du lab : compte d'envoi de repli et apps qui peuvent envoyer (défaut `admins`). |
+| `OAUTH_HUB_MAIL_MAX_PER_HOUR` | Emails qu'une même app peut envoyer en une heure, échecs compris (défaut 100). |
 | `KEYCLOAK_TRUSTED_CLIENTS` | **Graine initiale seulement, plus lue à l'exécution** — les apps autorisées se tiennent dans la page « Apps autorisées ». |
 | `OAUTH_HUB_ALLOWED_RETURN_HOSTS` | Hôtes acceptés dans `return_url`. La boucle locale est toujours acceptée en plus. |
 | `OAUTH_HUB_BACKEND_PUBLIC_URL` | Base de l'URI de rappel. Déduite de `DOMAIN`, à ne surcharger que pour un déploiement atypique. |
@@ -804,7 +875,7 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 
 ### Tests
 
-Tests backend (232 au 2026-12-30 ; tout appel sortant est simulé, l'exécuteur
+Tests backend (262 au 2026-12-30 ; tout appel sortant est simulé, l'exécuteur
 compris). Le rôle `lab` ne peut pas créer de base de test : depuis la racine du dépôt du lab,
 
 ```bash

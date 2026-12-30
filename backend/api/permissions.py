@@ -25,6 +25,15 @@ class IsVaultAdmin(BasePermission):
         return bool(getattr(request.user, 'is_vault_admin', False))
 
 
+class IsLabAdmin(BasePermission):
+    """Réservé à OAUTH_HUB_LAB_ADMIN_GROUPS ('admins') : ce qui engage l'adresse d'envoi du lab."""
+
+    message = "Réservé aux administrateurs du lab."
+
+    def has_permission(self, request, view) -> bool:
+        return bool(getattr(request.user, 'is_lab_admin', False))
+
+
 class IsVaultAdminOrReadOnly(BasePermission):
     """Lecture pour tout membre du lab **authentifié**, écriture pour les devs.
 

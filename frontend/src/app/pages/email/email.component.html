@@ -1,0 +1,84 @@
+<main class="page-ia">
+
+  <header class="intro">
+    <h2>Mon email</h2>
+    <p>
+      Les applications du lab envoient leurs emails avec votre compte quand vous les utilisez.
+      Votre mot de passe est chiffré : il n'est jamais réaffiché ni transmis à une application.
+    </p>
+  </header>
+
+  @if (error()) { <p class="banner banner-error" role="alert">{{ error() }}</p> }
+
+  @if (overview(); as o) {
+    <section class="card" aria-labelledby="mien-titre">
+      <div class="card-head">
+        <h3 id="mien-titre">Mon compte d'envoi</h3>
+        <span class="badge" [class.badge-ok]="o.mine">{{ o.mine ? 'Enregistré' : 'Non défini' }}</span>
+      </div>
+      @if (!o.mine) {
+        <p class="muted">
+          {{ o.has_fallback
+            ? 'Sans compte à vous, vos emails partent du compte du propriétaire de l’application, sinon de celui du lab.'
+            : 'Sans compte à vous, vos emails partent du compte du propriétaire de l’application, s’il en a un.' }}
+        </p>
+      }
+      <app-smtp-form target="" [account]="o.mine" (changed)="setMine($event)" />
+    </section>
+
+    @if (o.is_lab_admin) {
+      <section class="card" aria-labelledby="repli-titre">
+        <div class="card-head">
+          <h3 id="repli-titre">Compte de repli du lab</h3>
+          <span class="badge" [class.badge-ok]="o.fallback">{{ o.fallback ? 'Enregistré' : 'Non défini' }}</span>
+        </div>
+        <p class="muted">Utilisé quand ni la personne ni le propriétaire de l'application n'ont de compte d'envoi.</p>
+        <app-smtp-form target="fallback/" [account]="o.fallback ?? null" (changed)="setFallback($event)" />
+      </section>
+
+      <section class="card" aria-labelledby="apps-titre">
+        <div class="card-head"><h3 id="apps-titre">Applications qui peuvent envoyer</h3></div>
+        <p class="muted">
+          Le propriétaire est la personne dont le compte sert quand personne n'est connecté
+          (commande publique, tâche de nuit).
+        </p>
+        @for (a of apps(); track a.app) {
+          <div class="app-row">
+            <div class="grow">
+              <strong>{{ a.app }}</strong>
+              <span class="meta">propriétaire : {{ a.owner_uid }} · {{ a.service_client }}</span>
+            </div>
+            <span class="badge" [class.badge-ok]="a.enabled" [class.badge-off]="!a.enabled">
+              {{ a.enabled ? 'Active' : 'Suspendue' }}
+            </span>
+            <button type="button" class="btn" (click)="toggle(a)" [disabled]="busy()">
+              {{ a.enabled ? 'Suspendre' : 'Réactiver' }}
+            </button>
+            <button type="button" class="btn btn-ghost btn-danger" (click)="removeApp(a)" [disabled]="busy()">Retirer</button>
+          </div>
+        } @empty {
+          <p class="muted">Aucune application pour l'instant.</p>
+        }
+
+        <form class="form" (ngSubmit)="addApp()">
+          <div class="row">
+            <div class="field grow">
+              <label for="app-nom">Application</label>
+              <input id="app-nom" name="app" type="text" required autocomplete="off" placeholder="lab-admin" [(ngModel)]="draft.app" />
+            </div>
+            <div class="field grow">
+              <label for="app-proprio">Identifiant du propriétaire</label>
+              <input id="app-proprio" name="owner" type="text" required autocomplete="off" placeholder="sacha" [(ngModel)]="draft.owner_uid" />
+            </div>
+          </div>
+          @if (appError()) { <p class="banner banner-error" role="alert">{{ appError() }}</p> }
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" [disabled]="busy() || !draft.app.trim() || !draft.owner_uid.trim()">Autoriser</button>
+          </div>
+        </form>
+      </section>
+    }
+  } @else if (!error()) {
+    <p class="loading">Chargement…</p>
+  }
+</main>
