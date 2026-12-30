@@ -112,6 +112,18 @@ coût, la vraie portée d'un jeton Modal et chaque échec.
 - [ ] Ⓟ Relevé réel : les motifs lus dans les journaux de vLLM et de Modal viennent de la documentation et du code, pas d'un vrai démarrage
 **Vérifié le :** 2026-12-30 — non déployé. 213 tests backend OK ; 111 tests de l'exécuteur OK (17 sautés, FastAPI absent).
 
+## Lot 8 — IA au choix : Modal, Mistral ou Albert   ·   statut : livré
+**Objectif :** pour une app qui l'accepte, chacun choisit le fournisseur et le modèle de son IA ; l'app ne change pas de client et ne voit jamais la clé du compte.
+**Tâches :**
+- [x] Fournisseurs relayés (`api_base`, `chat_models`), fiches Mistral et Albert (migrations `0008`, `0009`)
+- [x] `alternatives` dans `lab-ai.json`, `PUT /api/ai/<app>/choice`, relais `…/relay/v1/chat/completions` par ticket signé de 300 s
+- [x] « Mes clés » et « Mes IA » : dépôt de la clé, choix du fournisseur et du modèle, clé refusée signalée
+**Tests à passer avant de clore le lot :**
+- [x] `api/tests/test_relais.py` ; `ng build`
+- [ ] Ⓟ Appel réel avec une clé Mistral et une clé Albert (le contrôle d'une clé fausse a été vu répondre 401 chez les deux ; `json_schema` chez Albert jamais éprouvé)
+- [x] Les deux pages dans un navigateur, vrai oauth-hub et vrai robot-lab (Mistral et Keycloak simulés) : clé refusée, clé acceptée, choix du modèle, appels relayés
+**Vérifié le :** 2026-12-30 — non déployé. 232 tests backend OK (1 sauté).
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 98 tests OK, puis `up -d --no-build` ; ports

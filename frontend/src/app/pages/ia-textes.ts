@@ -78,6 +78,21 @@ export const MODAL_LINKS = {
   tokens: 'https://modal.com/settings/tokens',
 };
 
+/** Où obtenir la clé d'un fournisseur relayé, et ce qu'elle engage. */
+export const KEY_HELP: Record<string, { url: string; site: string; text: string }> = {
+  mistral: {
+    url: 'https://console.mistral.ai/api-keys',
+    site: 'console.mistral.ai',
+    text: "Les appels sont facturés par Mistral, selon l'offre de votre compte. Fixez une limite de "
+      + 'dépense dans sa console : le lab ne suit pas cette consommation.',
+  },
+  albert: {
+    url: 'https://albert.sites.beta.gouv.fr/',
+    site: 'albert.sites.beta.gouv.fr',
+    text: "Service de la DINUM, réservé aux agents publics (accès par ProConnect), avec un nombre d'appels limité.",
+  },
+};
+
 // ── Messages par code d'erreur ──────────────────────────────────────────────
 /** `link` : page d'oauth-hub à proposer (`keys` ou `ai`). */
 export interface ErrorMessage {

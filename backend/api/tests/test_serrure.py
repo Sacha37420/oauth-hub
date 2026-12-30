@@ -11,6 +11,7 @@ from rest_framework.permissions import AllowAny
 from api import urls as api_urls
 from api.models import TrustedClient
 from api.views import CallbackView
+from api.views_relay import RelayChatView
 
 from .base import (
     AUTRE_RSA, CLIENTS_DU_REALM, DEV, HUB, MEMBRE, HubTestCase, make_provider, token,
@@ -45,15 +46,15 @@ class PorteTests(HubTestCase):
             with self.subTest(method=method, path=path):
                 self.assertRefuse(self.call(method, path))
 
-    def test_le_callback_est_le_seul_endpoint_anonyme(self):
+    def test_endpoints_sans_jeton_keycloak(self):
         """Inventaire tiré d'api/urls.py : toute vue ajoutée sans authentification
-        ou en AllowAny fait rougir ce test."""
+        ou en AllowAny fait rougir ce test. Le relais d'IA vérifie un ticket signé."""
         ouvertes = set()
         for pattern in api_urls.urlpatterns:
             cls = getattr(pattern.callback, 'cls', None) or pattern.callback.view_class
             if AllowAny in cls.permission_classes or list(cls.authentication_classes) == []:
                 ouvertes.add(cls)
-        self.assertEqual(ouvertes, {CallbackView})
+        self.assertEqual(ouvertes, {CallbackView, RelayChatView})
 
     def test_un_membre_du_lab_entre(self):
         resp = self.get('/api/me/', token('alice', MEMBRE))

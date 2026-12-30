@@ -5,10 +5,11 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
 import { ApiService, HubError, KeyProvider } from '../../core/api.service';
-import { errorMessage, MODAL_LINKS } from '../ia-textes';
+import { errorMessage, KEY_HELP, MODAL_LINKS } from '../ia-textes';
 
 /** Libellés lisibles des champs connus ; un champ inconnu s'affiche sous son nom. */
 const FIELD_LABELS: Record<string, string> = {
+  api_key: "Clé d'API",
   token_id: 'Token ID (commence par « ak- »)',
   token_secret: 'Token Secret (commence par « as- »)',
 };
@@ -38,6 +39,7 @@ export class KeysComponent implements OnInit {
   private api = inject(ApiService);
 
   readonly links = MODAL_LINKS;
+  readonly keyHelp = KEY_HELP;
 
   providers = signal<KeyProvider[]>([]);
   loading = signal(true);
@@ -65,7 +67,8 @@ export class KeysComponent implements OnInit {
         for (const p of list) {
           if (!this.drafts[p.provider]) this.drafts[p.provider] = this.emptyDraft(p);
         }
-        this.providers.set(list);
+        // Modal d'abord : c'est le seul que toutes les applications à IA acceptent.
+        this.providers.set([...list].sort((a, b) => Number(this.tracksCost(b)) - Number(this.tracksCost(a))));
         this.loading.set(false);
       },
       error: (err) => {
@@ -121,8 +124,9 @@ export class KeysComponent implements OnInit {
         this.saving.set('');
         this.drafts[p.provider] = this.emptyDraft(p);
         this.notice.set(
-          `Jeton ${p.display_name} enregistré et vérifié. Étape suivante : activez l'IA de vos `
-          + 'applications dans « Mes IA ».');
+          `${this.word(p)} ${p.display_name} : enregistrement fait et vérifié. Étape suivante : `
+          + (this.tracksCost(p) ? "activez l'IA de vos applications" : `choisissez ${p.display_name}`)
+          + ' dans « Mes IA ».');
         this.reload();
       },
       error: (err) => {
@@ -137,7 +141,9 @@ export class KeysComponent implements OnInit {
           }));
         } else if (body.code === 'credential_refused') {
           this.setCardError(p.provider,
-            `${p.display_name} refuse ce jeton : vérifiez que les deux champs sont recopiés en entier `
+            p.credential_fields.length === 1
+              ? `${p.display_name} refuse cette clé : vérifiez qu'elle est recopiée en entier. Rien n'a été enregistré.`
+              : `${p.display_name} refuse ce jeton : vérifiez que les deux champs sont recopiés en entier `
             + "(le Token Secret ne s'affiche qu'une fois chez Modal : sinon, créez-en un nouveau). "
             + "Rien n'a été enregistré.");
         } else if (body.code && body.code !== 'invalid') {
@@ -153,8 +159,10 @@ export class KeysComponent implements OnInit {
   remove(p: KeyProvider): void {
     if (!confirm(
       `Retirer votre jeton ${p.display_name} ?\n\n`
-      + 'Vos IA déjà activées restent en place, mais plus aucune ne pourra être '
-      + "construite ni mise à jour. Pensez aussi à révoquer le jeton chez "
+      + (this.tracksCost(p)
+        ? 'Vos IA déjà activées restent en place, mais plus aucune ne pourra être construite ni mise à jour. '
+        : `Les applications pour lesquelles vous avez choisi ${p.display_name} n'auront plus d'IA. `)
+      + "Pensez aussi à révoquer le jeton chez "
       + `${p.display_name} si vous ne vous en servez plus.`,
     )) return;
 
@@ -168,6 +176,16 @@ export class KeysComponent implements OnInit {
     });
   }
 
+  /** « Clé » pour une clé d'API seule, « Jeton » pour un identifiant et un secret. */
+  word(p: KeyProvider): string {
+    return p.credential_fields.length === 1 ? 'Clé' : 'Jeton';
+  }
+
+  /** Le lab mesure la dépense de ce fournisseur (Modal) ; sinon rien n'est affiché. */
+  tracksCost(p: KeyProvider): boolean {
+    return p.cap_usd != null;
+  }
+
   /** Part du crédit consommée, bornée à 100 %. */
   usedPct(p: KeyProvider): number {
     if (p.cost_month_usd == null || !p.credit_usd) return 0;
@@ -175,12 +193,12 @@ export class KeysComponent implements OnInit {
   }
 
   capPct(p: KeyProvider): number {
-    if (!p.credit_usd) return 100;
+    if (!p.credit_usd || p.cap_usd == null) return 100;
     return Math.min(100, Math.max(0, (p.cap_usd / p.credit_usd) * 100));
   }
 
   overCap(p: KeyProvider): boolean {
-    return p.cost_month_usd != null && p.cost_month_usd >= p.cap_usd;
+    return p.cost_month_usd != null && p.cap_usd != null && p.cost_month_usd >= p.cap_usd;
   }
 
   private setCardError(slug: string, msg: string | null): void {

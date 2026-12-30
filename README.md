@@ -613,6 +613,8 @@ son exécuteur interne `oauth-hub-modal` (en mémoire, `modal/README.md`). Forme
 | `POST` | `/api/ai/<app>/rotate` | depuis l'interface, ou le frontend de `<app>` | Nouvelle clé, l'ancienne supprimée |
 | `GET` | `/api/ai/<app>/job` | tous | Avancement du job (sans sortie brute) |
 | `GET` | `/api/ai/<app>/runtime` | depuis l'interface, ou le frontend de `<app>` (pour soi) | Où en est le modèle chez Modal (forme ci-dessous) |
+| `PUT` | `/api/ai/<app>/choice` | tous, depuis l'interface | Choisir le fournisseur (et le modèle) d'une app, pour moi |
+| `POST` | `/api/ai/<app>/relay/v1/chat/completions` | porteur du ticket remis par `/key` | Appel relayé vers Mistral ou Albert (voir « IA au choix ») |
 | `PUT` | `/api/ai/apps/<app>/` | compte de service de `<app>` | Enregistrer `backend/lab-ai.json` |
 | `POST` | `/api/ai/<app>/key` | frontend de `<app>` (pour soi) ; compte de service de `<app>` (`on_behalf_of`) | **La clé** (`Cache-Control: no-store`) |
 
@@ -637,6 +639,30 @@ dans `modal/catalogue.json`, rien d'autre. `title` (contrat v7, facultatif) : 1 
 place du slug. Il **n'entre pas dans l'empreinte** (`sha256`) : ajouter ou changer un titre ne rend
 aucune activation `outdated`. **Ordre de déploiement : oauth-hub avant toute app qui envoie `title`**
 (une version antérieure refuse le champ, 400, et garderait l'ancienne définition).
+
+#### IA au choix : Mistral et Albert, relayés
+
+Une app dont tous les services sont de sorte `chat` peut accepter d'autres fournisseurs que celui de
+sa définition, par `"alternatives": ["mistral", "albert"]` dans `lab-ai.json` (hors empreinte, comme
+`title` ; **oauth-hub à déployer avant l'app** : une version antérieure refuse le champ). Le choix se
+fait **par utilisateur et par app**, dans « Mes IA » ; sans choix, rien ne change (Modal).
+
+- Un fournisseur relayé est une fiche `static_keys` avec `api_base` (API compatible OpenAI) et
+  `chat_models` (liste fermée, le premier est le défaut) : `mistral` et `albert` sont posés par la
+  migration `0009`. Rien n'est construit, aucune activation.
+- `POST /api/ai/<app>/key` répond la **même forme** qu'avec Modal, donc `lab_ai.py` ne change dans
+  aucune app : `endpoints` pointe le relais interne (`OAUTH_HUB_INTERNAL_URL`) et `key_secret` est un
+  ticket signé, valable 300 s, pour cet utilisateur et cette app. **La clé du compte ne sort jamais
+  d'oauth-hub.**
+- Le relais impose le modèle choisi et n'accepte que les champs d'un appel de conversation. Clé
+  refusée par le fournisseur : 401, et la clé est signalée « Refusée » dans « Mes clés » ; quota
+  (429) ou panne : 503 ; délai dépassé : 504. Si le fournisseur refuse `json_schema` (400/422), un
+  second essai part en `json_object`, avec le schéma dans la consigne.
+- `GET /api/ai/` porte `choice` : `null`, ou `{"provider", "model", "options": [{"provider",
+  "display_name", "models": [{"id", "label"}], "configured", "refused"}]}`. `PUT …/choice` prend
+  `{"provider", "model"?}` et rend cet objet.
+- **Pas de suivi de dépense** : `OAUTH_HUB_MODAL_CAP_USD` ne concerne que Modal. La limite se règle
+  chez Mistral. Albert est réservé aux agents publics (ProConnect).
 
 #### Pour un utilisateur : mettre en route l'IA
 
@@ -762,6 +788,7 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 | `OAUTH_HUB_MODAL_CAP_USD` | Seuil de consommation du mois (défaut 28) : atteint (`>=`), ni clé remise ni activation. |
 | `OAUTH_HUB_MODAL_CREDIT_USD` | Crédit mensuel affiché dans « Mes clés » (défaut 30, offre Starter). Affichage seulement. |
 | `OAUTH_HUB_MODAL_RUNNER_URL` | Adresse interne de l'exécuteur (défaut `http://oauth-hub-modal:8080`). |
+| `OAUTH_HUB_INTERNAL_URL` | Adresse du relais donnée aux apps (défaut `http://oauth-hub-backend:8000`, joint par `dev-net`). |
 | `OAUTH_HUB_MODAL_CATALOGUE` | Chemin du catalogue dans l'image du backend (défaut `/srv/modal/catalogue.json`). |
 
 ### Dépannage
@@ -777,7 +804,7 @@ par dépôt, qui n'était pas justifiée pour le premier usage.
 
 ### Tests
 
-Tests backend (196 au 2026-12-13, contrat modal-ia v7.1 ; tout appel sortant est simulé, l'exécuteur
+Tests backend (232 au 2026-12-30 ; tout appel sortant est simulé, l'exécuteur
 compris). Le rôle `lab` ne peut pas créer de base de test : depuis la racine du dépôt du lab,
 
 ```bash

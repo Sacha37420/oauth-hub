@@ -3,11 +3,11 @@
   <header class="intro">
     <h2>Mes clés</h2>
     <p>
-      L'IA des applications du lab tourne dans <strong>votre</strong> compte Modal, sur
-      <strong>votre</strong> crédit. Cette page reçoit le jeton de ce compte : le lab s'en sert
-      pour créer, dans ce compte, l'IA de chaque application que vous activez ensuite dans
-      <a routerLink="/ai" class="link-inline">« Mes IA »</a>. Le jeton est vérifié chez Modal,
-      chiffré, et n'est jamais réaffiché.
+      L'IA des applications du lab passe par <strong>vos</strong> comptes. Avec Modal, le lab y
+      construit l'IA de chaque application que vous activez dans
+      <a routerLink="/ai" class="link-inline">« Mes IA »</a>. Certaines applications acceptent
+      aussi Mistral ou Albert, avec une simple clé d'API. Un seul fournisseur suffit. Chaque clé
+      est vérifiée, chiffrée, et n'est jamais réaffichée ni remise à une application.
     </p>
   </header>
 
@@ -33,7 +33,7 @@
       @if (hasModalGuide(p)) {
         <!-- Pas-à-pas : de rien à une IA activée (contrat modal-ia v7, § 9.1 point 1). -->
         <section class="card" aria-labelledby="guide-titre">
-          <h3 id="guide-titre">Mettre en route l'IA, pas à pas</h3>
+          <h3 id="guide-titre">Avec Modal, pas à pas</h3>
           <ol class="steps">
             <li>
               <strong>Créer un compte sur Modal</strong>,
@@ -85,13 +85,15 @@
       <section class="card">
         <div class="card-head">
           <div class="title-block">
-            <h3>Jeton {{ p.display_name }}</h3>
+            <h3>{{ word(p) }} {{ p.display_name }}</h3>
           </div>
           <div class="status-block">
-            @if (p.credential.configured) {
+            @if (p.refused) {
+              <span class="badge badge-off">Refusé : à remplacer</span>
+            } @else if (p.credential.configured) {
               <span class="badge badge-ok">Enregistré</span>
             } @else {
-              <span class="badge badge-off">Aucun jeton</span>
+              <span class="badge badge-off">À déposer</span>
             }
           </div>
         </div>
@@ -104,7 +106,15 @@
           </p>
         }
 
+        @if (keyHelp[p.provider]; as h) {
+          <p class="meta">
+            Clé à créer sur <a [href]="h.url" target="_blank" rel="noopener noreferrer">{{ h.site }}</a>.
+            {{ h.text }}
+          </p>
+        }
+
         <!-- Consommation du mois -->
+        @if (tracksCost(p)) {
         <div class="usage">
           <div class="usage-line">
             <span>Consommation du mois (tout votre compte {{ p.display_name }})</span>
@@ -134,6 +144,8 @@
             </div>
           }
         </div>
+
+        }
 
         @if (cardError()[p.provider]; as msg) {
           <div class="banner banner-error" role="alert">
@@ -170,7 +182,7 @@
 
           @if (saving() === p.provider) {
             <p class="waiting" role="status">
-              Vérification du jeton auprès de {{ p.display_name }}… (jusqu'à 40 secondes)
+              Vérification auprès de {{ p.display_name }}… (jusqu'à 40 secondes)
             </p>
           }
 
@@ -178,8 +190,8 @@
             <button type="submit" class="btn btn-primary"
                     [disabled]="saving() !== '' || !canSave(p)">
               @if (saving() === p.provider) { Vérification… }
-              @else if (p.credential.configured) { Remplacer le jeton }
-              @else { Enregistrer le jeton }
+              @else if (p.credential.configured) { Remplacer }
+              @else { Enregistrer }
             </button>
             @if (p.credential.configured) {
               <button type="button" class="btn btn-ghost btn-danger"

@@ -143,6 +143,9 @@ OAUTH_HUB_RUNNERS = {
         'credit_usd': config('OAUTH_HUB_MODAL_CREDIT_USD', default=30.0, cast=float),
     },
 }
+# Adresse de ce backend pour les autres apps du lab (réseau interne) : base du relais remise
+# avec la clé d'un fournisseur relayé (api/views_relay.py).
+OAUTH_HUB_INTERNAL_URL = config('OAUTH_HUB_INTERNAL_URL', default='http://oauth-hub-backend:8000')
 # Consommation relue au plus une fois par heure (D3-c).
 OAUTH_HUB_BILLING_MAX_AGE_S = 3600
 
