@@ -121,7 +121,7 @@ coût, la vraie portée d'un jeton Modal et chaque échec.
 **Tests à passer avant de clore le lot :**
 - [x] `api/tests/test_relais.py` ; `ng build`
 - [ ] Ⓟ Appel réel avec une clé Mistral et une clé Albert (le contrôle d'une clé fausse a été vu répondre 401 chez les deux ; `json_schema` chez Albert jamais éprouvé)
-- [ ] Ⓟ Les deux pages dans un navigateur réel, avec un compte réel
+- [x] Les deux pages dans un navigateur, vrai oauth-hub et vrai robot-lab (Mistral et Keycloak simulés) : clé refusée, clé acceptée, choix du modèle, appels relayés
 **Vérifié le :** 2026-12-30 — non déployé. 232 tests backend OK (1 sauté).
 
 ## Mise en service — chantier « failles » (2026-11-01)

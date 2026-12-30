@@ -67,7 +67,8 @@ export class KeysComponent implements OnInit {
         for (const p of list) {
           if (!this.drafts[p.provider]) this.drafts[p.provider] = this.emptyDraft(p);
         }
-        this.providers.set(list);
+        // Modal d'abord : c'est le seul que toutes les applications à IA acceptent.
+        this.providers.set([...list].sort((a, b) => Number(this.tracksCost(b)) - Number(this.tracksCost(a))));
         this.loading.set(false);
       },
       error: (err) => {
@@ -123,7 +124,7 @@ export class KeysComponent implements OnInit {
         this.saving.set('');
         this.drafts[p.provider] = this.emptyDraft(p);
         this.notice.set(
-          `Jeton ${p.display_name} enregistré et vérifié. Étape suivante : `
+          `${this.word(p)} ${p.display_name} : enregistrement fait et vérifié. Étape suivante : `
           + (this.tracksCost(p) ? "activez l'IA de vos applications" : `choisissez ${p.display_name}`)
           + ' dans « Mes IA ».');
         this.reload();
@@ -173,6 +174,11 @@ export class KeysComponent implements OnInit {
       },
       error: (err) => this.setCardError(p.provider, this.message(err)),
     });
+  }
+
+  /** « Clé » pour une clé d'API seule, « Jeton » pour un identifiant et un secret. */
+  word(p: KeyProvider): string {
+    return p.credential_fields.length === 1 ? 'Clé' : 'Jeton';
   }
 
   /** Le lab mesure la dépense de ce fournisseur (Modal) ; sinon rien n'est affiché. */
