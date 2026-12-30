@@ -66,10 +66,10 @@ ou fausse ⇒ `401 {"code": "unauthorized"}`. Corps ≤ 64 Kio, sinon `413 {"cod
 
 ### `POST /jobs`
 ```json
-{"op": "check"|"build"|"destroy"|"rotate"|"billing",
+{"op": "check"|"build"|"destroy"|"rotate"|"billing"|"runtime",
  "token": {"token_id": "ak-…", "token_secret": "as-…"},
- "environment": "lab-<app>",          // build, destroy, rotate ; ignoré pour check et billing
- "definition": {…},                   // build, destroy
+ "environment": "lab-<app>",          // build, destroy, rotate, runtime ; ignoré pour check et billing
+ "definition": {…},                   // build, destroy, runtime
  "key_id": "wk-…"}                    // build : ancienne clé à supprimer après la nouvelle (facultatif)
                                       // destroy : clé à supprimer (facultatif) ; rotate : obligatoire
 ```
@@ -95,6 +95,14 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
 | `build` | `{"endpoints": {"<service>": "https://…"}, "key_id": "wk-…", "key_secret": "ws-…"}` |
 | `rotate` | `{"key_id": "wk-…", "key_secret": "ws-…"}` |
 | `destroy` | `{}` |
+| `runtime` | `{"services": {"<service>": {"state", "phase", "since", "error"}}}` |
+
+`runtime` (`runner/runtime.py`, lecture seule, ne réveille aucun conteneur) — `state` : `stopped`, `pending`
+(attente d'un GPU), `starting`, `ready`, `running` (sorte autre que `chat` : prêt ou non, inconnu),
+`crashed`, `unknown` ; `phase` (avec `starting`) : `boot`, `download`, `load` ; `since` : ISO 8601 ;
+`error` : `gpu_memory`, `model_files`, `startup_timeout`, `engine_failed` (avec `starting` ou `pending` :
+échec du démarrage précédent). Les journaux du conteneur servent à choisir un code ; ils ne sont ni
+rendus, ni recopiés dans le journal de l'exécuteur.
 
 ### Codes d'erreur (`error_code`, état `failed`)
 `credential_refused` (Modal refuse le jeton) · `modal_unavailable` (Modal injoignable) ·
@@ -104,7 +112,7 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
 
 ### Étapes (`step`)
 `check`, `billing`, `environment`, `deploy:<service>`, `url:<service>`, `proxy_token`, `scope`,
-`cleanup`, `stop:<service>`.
+`cleanup`, `stop:<service>`, `containers`, `logs:<service>`.
 
 ## Commandes Modal exécutées (vérifiées dans le source de `modal==1.7.0`)
 
@@ -115,6 +123,7 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
 | build | `modal environment list --json` ; `modal environment create <env>` si absent ; pour chaque service `modal deploy -e <env> /srv/modal/kinds/<kind>/app.py` (délai 1 200 s ; **5 400 s pour `recon3d`**, qui compile COLMAP et OpenMVS avec CUDA dans le build de l'image) ; URL : `python /srv/modal/runner/geturl.py` (`modal.Server.from_name(<service>, "Server", environment_name=<env>).get_url()`) ; `modal workspace proxy-tokens create --name <env> --json` ; `modal workspace proxy-tokens allow <wk> <env>` ; ancienne clé : `modal workspace proxy-tokens delete <wk> -y` |
 | rotate | `create`, `allow`, puis `delete` de l'ancienne |
 | destroy | `modal app stop <service> -e <env> -y` par service ; `proxy-tokens delete <wk> -y` |
+| runtime | `modal container list -e <env> --json` ; par service `modal app logs <service> -e <env> --since 15m --tail 400 [--container <ta>]` |
 
 ## Règles de sûreté (non négociables)
 
@@ -125,7 +134,8 @@ enregistré le résultat). Un job terminé est oublié de lui-même 15 min aprè
   n'hérite jamais de `OAUTH_HUB_RUNNER_KEY`.
 - Toute sortie de `modal` est filtrée avant d'être journalisée : `ak-…`, `as-…`, `wk-…`, `ws-…` et
   les valeurs exactes du jeton deviennent `‹secret›`. Elle n'est **jamais** rendue par l'API.
-- Un job à la fois ; file de 4.
+- Un job à la fois ; file de 4. Exception : `runtime` a sa propre file (un à la fois, file de 4), pour
+  que l'état d'un modèle reste lisible pendant un build.
 - Gabarits : `min_containers=0`, `max_containers=1`, `scaledown_window=120`, GPU du catalogue,
   **jamais** `unauthenticated=True`.
 

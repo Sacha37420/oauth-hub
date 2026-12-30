@@ -454,6 +454,12 @@ class Activation(models.Model):
     # Ce que fait le job en cours (`build`, `destroy`) — pour savoir quoi faire
     # de son résultat. Un `rotate` est synchrone et n'y passe pas.
     job_op = models.CharField(max_length=10, blank=True)
+    # Dernier état relevé chez le fournisseur (`GET /api/ai/<app>/runtime`) : codes fixes seulement.
+    # Écrit par `QuerySet.update()` : ni `updated_at` ni le suivi d'un build n'en dépendent.
+    runtime = models.JSONField(null=True, blank=True)
+    runtime_error = models.CharField(max_length=40, blank=True, default='')
+    runtime_at = models.DateTimeField(null=True, blank=True)
+    runtime_job_id = models.CharField(max_length=64, blank=True, default='')
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

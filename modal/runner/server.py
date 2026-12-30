@@ -17,13 +17,14 @@ from .modalcli import Settings
 
 MAX_BODY = 64 * 1024
 MIN_KEY_LEN = 32
-OPS = ("check", "build", "destroy", "rotate", "billing")
+OPS = ("check", "build", "destroy", "rotate", "billing", "runtime")
+READ_OPS = ("runtime",)   # file à part : un build (jusqu'à 90 min) ne cache pas l'état du modèle
 FIELDS = {"op", "token", "environment", "definition", "key_id"}
 ENV_RE = re.compile(r"^lab-[a-z][a-z0-9-]{0,62}$")
 KEY_ID_RE = re.compile(r"^wk-[A-Za-z0-9]+$")
 JOB_PATH_RE = re.compile(r"^/jobs/([0-9a-f]{32})$")
-NEEDS_ENV = ("build", "destroy", "rotate")
-NEEDS_DEFINITION = ("build", "destroy")
+NEEDS_ENV = ("build", "destroy", "rotate", "runtime")
+NEEDS_DEFINITION = ("build", "destroy", "runtime")
 
 
 def stderr_log(line):
@@ -73,7 +74,7 @@ def validate_job_request(body):
     return op, payload
 
 
-def make_handler(key, queue, log):
+def make_handler(key, queue, read_queue, log):
     key_b = key.encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -134,7 +135,7 @@ def make_handler(key, queue, log):
             if not self._guard():
                 return
             m = JOB_PATH_RE.match(self.path)
-            job = queue.get(m.group(1)) if m else None
+            job = (queue.get(m.group(1)) or read_queue.get(m.group(1))) if m else None
             if job is None:
                 return self._send(404, {"code": "not_found"})
             self._send(200, job)
@@ -145,7 +146,8 @@ def make_handler(key, queue, log):
             m = JOB_PATH_RE.match(self.path)
             if not m:
                 return self._send(404, {"code": "not_found"})
-            queue.delete(m.group(1))   # idempotent : 204 même si déjà oublié
+            for q in (queue, read_queue):   # idempotent : 204 même si déjà oublié
+                q.delete(m.group(1))
             self._send(204)
 
         def do_POST(self):
@@ -174,7 +176,7 @@ def make_handler(key, queue, log):
             except (ValueError, UnicodeDecodeError):
                 return self._send(400, {"code": "invalid", "field": "body"})
             try:
-                job_id = queue.submit(op, payload)
+                job_id = (read_queue if op in READ_OPS else queue).submit(op, payload)
             except QueueFull:
                 return self._send(429, {"code": "queue_full"})
             log(f"modal-runner job={job_id[:8]} op={op} reçu")
@@ -196,9 +198,11 @@ def build_server(*, key, settings, host="0.0.0.0", port=8080, log=stderr_log):
         raise ValueError("OAUTH_HUB_RUNNER_KEY absente ou trop courte (32 caractères au moins)")
     catalogue = load_catalogue(os.path.join(settings.root, "catalogue.json"))
     queue = JobQueue(settings, catalogue, log)
-    httpd = ThreadingHTTPServer((host, port), make_handler(key, queue, log))
+    read_queue = JobQueue(settings, catalogue, log)
+    httpd = ThreadingHTTPServer((host, port), make_handler(key, queue, read_queue, log))
     httpd.daemon_threads = True
     httpd.queue = queue
+    httpd.read_queue = read_queue
     return httpd
 
 

@@ -22,6 +22,7 @@ from .views_ai import (
     KeysView,
     KeyView,
     RotateView,
+    RuntimeView,
 )
 
 router = SimpleRouter()
@@ -56,6 +57,7 @@ urlpatterns = [
     path('ai/<str:app>/activate', ActivateView.as_view()),
     path('ai/<str:app>/rotate', RotateView.as_view()),
     path('ai/<str:app>/job', JobView.as_view()),
+    path('ai/<str:app>/runtime', RuntimeView.as_view()),
     path('ai/<str:app>/key', KeyView.as_view()),
 
     *router.urls,
