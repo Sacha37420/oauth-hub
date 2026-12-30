@@ -115,6 +115,13 @@ OAUTH_HUB_ENCRYPTION_KEY = config('OAUTH_HUB_ENCRYPTION_KEY', default='')
 # ces groupes-là touchent aux identifiants partagés.
 OAUTH_HUB_ADMIN_GROUPS = config('OAUTH_HUB_ADMIN_GROUPS', default='developers')
 
+# Administrateurs du lab : compte d'envoi de repli et liste des apps qui peuvent envoyer.
+OAUTH_HUB_LAB_ADMIN_GROUPS = {
+    g.strip() for g in config('OAUTH_HUB_LAB_ADMIN_GROUPS', default='admins').split(',') if g.strip()
+}
+# Emails qu'une même app peut envoyer en une heure (échecs compris).
+OAUTH_HUB_MAIL_MAX_PER_HOUR = config('OAUTH_HUB_MAIL_MAX_PER_HOUR', default=100, cast=int)
+
 # ── IA par fournisseur « clés fixes » (chantier modal-ia, I1, I2) ─────────────
 # Apps du lab qui déclarent une IA : `<service_client>:<app>:<frontend_client>`,
 # séparés par des virgules. Le `service_client` (compte de service `<app>-admin`)

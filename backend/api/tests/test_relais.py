@@ -97,6 +97,18 @@ class RelaisTests(IaTestCase):
         self.assertEqual(self.choisit(tok=self.alice_craft).status_code, 403)       # depuis une app
         self.assertEqual(self.choisit(tok=svc('craft-lab-admin')).status_code, 403)
 
+    def test_executeur_ne_recoit_jamais_alternatives(self):
+        """L'exécuteur n'admet que version, provider, services, title : tout autre champ est refusé."""
+        self.ex.results['runtime'] = ('succeeded', {'services': {}}, None)
+        self.pret()
+        self.get('/api/ai/craft-lab/runtime', self.alice_craft)
+        self.call('delete', '/api/ai/craft-lab/activate', self.alice)
+        envois = {p['op']: p['definition'] for p in self.ex.posts if 'definition' in p}
+        self.assertEqual(set(envois), {'build', 'runtime', 'destroy'})
+        for op, definition in envois.items():
+            with self.subTest(op=op):
+                self.assertEqual(definition, {k: v for k, v in DEF.items() if k != 'alternatives'})
+
     def test_app_sans_alternatives(self):
         self.definit(body=DEF_CRAFT)
         self.assertIsNone(self.get('/api/ai/', self.alice).json()[0]['choice'])

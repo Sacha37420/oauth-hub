@@ -94,6 +94,11 @@ def _definition(app: str) -> AppDefinition | None:
             .order_by('provider_id').first())
 
 
+def _runner_definition(definition: AppDefinition) -> dict:
+    """Définition envoyée à l'exécuteur : il refuse tout champ qui ne sert pas à déployer."""
+    return {k: v for k, v in definition.definition.items() if k != 'alternatives'}
+
+
 def _alternatives(definition: AppDefinition) -> list[Provider]:
     """Fournisseurs relayés que cette app admet, dans l'ordre de sa définition."""
     slugs = definition.definition.get('alternatives') or []
@@ -476,7 +481,7 @@ class ActivateView(APIView):
         if _over_budget(cred, provider):
             return _budget_error(cred, provider)
         payload = {'op': 'build', 'token': _token(cred, provider), 'environment': _environment(app),
-                   'definition': definition.definition}
+                   'definition': _runner_definition(definition)}
         if act is not None and act.key_id:
             payload['key_id'] = act.key_id
         try:
@@ -515,7 +520,7 @@ class ActivateView(APIView):
                  ok=False, code='not_configured')
             return Response(status=204)
         payload = {'op': 'destroy', 'token': _token(cred, provider), 'environment': act.environment,
-                   'definition': definition.definition}
+                   'definition': _runner_definition(definition)}
         if act.key_id:
             payload['key_id'] = act.key_id
         try:
@@ -693,7 +698,7 @@ class RuntimeView(APIView):
                 return
             job = runner.submit(name, {'op': 'runtime', 'token': _token(cred, act.provider),
                                        'environment': act.environment,
-                                       'definition': definition.definition})
+                                       'definition': _runner_definition(definition)})
             self._store(act, runtime_job_id=job)
         except runner.RunnerError as exc:
             self._store(act, runtime=None, runtime_error=exc.code, runtime_at=timezone.now())
