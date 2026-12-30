@@ -40,6 +40,7 @@ MAX_FIELD = 512
 MAX_LABEL = 120
 CHECK_WAIT_S = 40
 ROTATE_WAIT_S = 60
+RUNTIME_MAX_AGE_S = 15     # un relevé d'état plus récent est rendu tel quel
 MAX_PENDING_JOBS = 4  # au-delà, l'exécuteur rend lui-même 429 (sa file)
 
 KEYS_URL = '/oauth-hub/keys'
@@ -532,6 +533,95 @@ class JobView(APIView):
         failed = act.state == Activation.ERROR
         return Response({'job_id': act.job_id, 'state': 'failed' if failed else 'succeeded',
                          'step': None, 'error_code': act.error_code if failed else None})
+
+
+RUNTIME_STATES = ('stopped', 'pending', 'starting', 'ready', 'running', 'crashed', 'unknown')
+RUNTIME_PHASES = ('boot', 'download', 'load')
+RUNTIME_ERRORS = ('gpu_memory', 'model_files', 'startup_timeout', 'engine_failed')
+
+
+def _runtime_services(result, definition: dict) -> dict | None:
+    """Les états de l'exécuteur, réduits aux services déclarés et aux codes connus."""
+    services = result.get('services') if isinstance(result, dict) else None
+    if not isinstance(services, dict):
+        return None
+    out = {}
+    for name in (s['name'] for s in definition['services']):
+        raw = services.get(name) if isinstance(services.get(name), dict) else {}
+        since = raw.get('since')
+        out[name] = {
+            'state': raw.get('state') if raw.get('state') in RUNTIME_STATES else 'unknown',
+            'phase': raw.get('phase') if raw.get('phase') in RUNTIME_PHASES else None,
+            'since': since if isinstance(since, str) and len(since) <= 40 else None,
+            'error': raw.get('error') if raw.get('error') in RUNTIME_ERRORS else None,
+        }
+    return out
+
+
+class RuntimeView(APIView):
+    """GET /api/ai/<app>/runtime — où en est mon modèle chez le fournisseur ?
+
+    N'attend jamais : rend le dernier relevé, et en lance un nouveau s'il a plus de
+    `RUNTIME_MAX_AGE_S` (`refreshing: true` ⇒ rappeler dans quelques secondes). Lecture seule :
+    aucun conteneur n'est réveillé, donc aucun coût. Mêmes appelants que `rotate`.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, app: str):
+        user = request.user
+        if getattr(user, 'is_service_account', False) or not (
+                (user.is_trusted_client and user.client_id == settings.KEYCLOAK_CLIENT_ID)
+                or app in user.ai_frontend_apps):
+            return _err(403, 'forbidden')
+        definition = _app_or_404(app)
+        if definition is None:
+            return _err(404, 'not_found')
+        provider = definition.provider
+        act = _sync(Activation.objects.select_related('provider').filter(
+            provider=provider, app=app, owner_sub=user.sub).first())
+        if act is None or act.state not in (Activation.READY, Activation.OUTDATED) or act.job_op:
+            return _err(409, 'not_ready', state=_not_ready_state(act), manage_url=AI_URL)
+        cred = UserCredential.objects.filter(provider=provider, owner_sub=user.sub).first()
+        if cred is None:
+            return _err(409, 'not_configured', manage_url=KEYS_URL)
+        self._refresh(act, cred, definition)
+        return _no_store(Response({
+            'app': app, 'services': act.runtime, 'error_code': act.runtime_error or None,
+            'checked_at': act.runtime_at.isoformat() if act.runtime_at else None,
+            'refreshing': bool(act.runtime_job_id),
+        }))
+
+    @staticmethod
+    def _store(act: Activation, **values) -> None:
+        for name, value in values.items():
+            setattr(act, name, value)
+        Activation.objects.filter(pk=act.pk).update(**values)
+
+    def _refresh(self, act: Activation, cred: UserCredential, definition: AppDefinition) -> None:
+        name = act.provider.runner
+        try:
+            if act.runtime_job_id:
+                data = runner.status(name, act.runtime_job_id)
+                if data is not None and data['state'] in runner.PENDING:
+                    return
+                ok = data is not None and data['state'] == 'succeeded'
+                services = _runtime_services(data.get('result'), definition.definition) if ok else None
+                error = '' if services is not None else (
+                    (data or {}).get('error_code') or 'runner_unavailable')
+                if data is not None:
+                    runner.forget(name, act.runtime_job_id)
+                self._store(act, runtime=services, runtime_error=error, runtime_at=timezone.now(),
+                            runtime_job_id='')
+                return
+            if act.runtime_at and timezone.now() - act.runtime_at < timedelta(seconds=RUNTIME_MAX_AGE_S):
+                return
+            job = runner.submit(name, {'op': 'runtime', 'token': _token(cred, act.provider),
+                                       'environment': act.environment,
+                                       'definition': definition.definition})
+            self._store(act, runtime_job_id=job)
+        except runner.RunnerError as exc:
+            self._store(act, runtime=None, runtime_error=exc.code, runtime_at=timezone.now())
 
 
 # ══════════════════════════════════════════════════════════════════════════════

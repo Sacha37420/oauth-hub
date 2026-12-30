@@ -102,6 +102,16 @@ coût, la vraie portée d'un jeton Modal et chaque échec.
 **Vérifié le :** 2026-12-12 — non déployé. 189 tests backend OK, 55 tests de l'exécuteur OK, build Angular OK
 (seuls avertissements : budgets SCSS d'`app.scss` et de `providers`, préexistants). Pages non vues en navigateur réel.
 
+## Lot 7 — État du modèle chez Modal   ·   statut : livré
+**Objectif :** une app peut dire à l'utilisateur où en est son modèle (éteint, attente d'un GPU, démarrage et phase, prêt, planté et pourquoi) au lieu de « réessayez dans une minute ».
+**Tâches :**
+- [x] Exécuteur : opération `runtime` (`modal/runner/runtime.py`), lecture seule, codes d'une liste fermée, journaux du conteneur ni rendus ni recopiés ; file à part (un build ne la bloque pas)
+- [x] `GET /api/ai/<app>/runtime` (interface d'oauth-hub, ou frontend de l'app pour soi) : ne bloque jamais, un relevé au plus toutes les 15 s ; migration `0007`
+**Tests à passer avant de clore le lot :**
+- [x] `api/tests/test_runtime.py`, `modal/runner/tests/test_runtime.py`
+- [ ] Ⓟ Relevé réel : les motifs lus dans les journaux de vLLM et de Modal viennent de la documentation et du code, pas d'un vrai démarrage
+**Vérifié le :** 2026-12-30 — non déployé. 213 tests backend OK ; 111 tests de l'exécuteur OK (17 sautés, FastAPI absent).
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 98 tests OK, puis `up -d --no-build` ; ports

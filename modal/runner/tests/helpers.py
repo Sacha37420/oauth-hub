@@ -94,6 +94,7 @@ class Bench(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.queue.stop()
+        self.httpd.read_queue.stop()
         self.httpd.server_close()
         if self._old_key is None:
             os.environ.pop("OAUTH_HUB_RUNNER_KEY", None)

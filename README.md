@@ -612,6 +612,7 @@ son exécuteur interne `oauth-hub-modal` (en mémoire, `modal/README.md`). Forme
 | `POST`/`DELETE` | `/api/ai/<app>/activate` | tous, depuis l'interface | Construire / arrêter l'IA de l'app dans mon compte |
 | `POST` | `/api/ai/<app>/rotate` | depuis l'interface, ou le frontend de `<app>` | Nouvelle clé, l'ancienne supprimée |
 | `GET` | `/api/ai/<app>/job` | tous | Avancement du job (sans sortie brute) |
+| `GET` | `/api/ai/<app>/runtime` | depuis l'interface, ou le frontend de `<app>` (pour soi) | Où en est le modèle chez Modal (forme ci-dessous) |
 | `PUT` | `/api/ai/apps/<app>/` | compte de service de `<app>` | Enregistrer `backend/lab-ai.json` |
 | `POST` | `/api/ai/<app>/key` | frontend de `<app>` (pour soi) ; compte de service de `<app>` (`on_behalf_of`) | **La clé** (`Cache-Control: no-store`) |
 
@@ -621,6 +622,13 @@ mesurée dans le mois **atteint** `OAUTH_HUB_MODAL_CAP_USD` (28 $ par défaut ; 
 remise ni activation** (409 `budget_reached`) jusqu'au mois suivant. La vraie garantie reste la
 **limite de dépense** que chaque titulaire règle lui-même dans Modal (Settings → Usage & Billing), la
 plus basse possible — 0 $ si Modal l'accepte (la documentation de Modal ne le garantit pas).
+
+**`GET /api/ai/<app>/runtime`** : `200 {"app", "services": {"<service>": {"state", "phase", "since",
+"error"}} | null, "error_code": str|null, "checked_at": ISO|null, "refreshing": bool}`. Ne bloque jamais :
+rend le dernier relevé et en lance un nouveau s'il a plus de 15 s (`refreshing` ⇒ rappeler). `services`
+est `null` tant qu'aucun relevé n'a abouti ; `error_code` dit alors pourquoi. Valeurs de `state`,
+`phase`, `error` : `modal/README.md`, opération `runtime`. `409 not_ready` (avec `state`) ou
+`not_configured` comme les autres routes, `403`, `404`. Lecture seule : ne réveille pas le GPU, ne coûte rien.
 
 **`lab-ai.json`** (corps de `PUT /api/ai/apps/<app>/`) : `{"version": 1, "provider": "modal",
 "title"?: "<nom lisible>", "services": [{"name", "kind", "model"}]}` — 1 à 3 services, `model` pris

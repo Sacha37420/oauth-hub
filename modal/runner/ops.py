@@ -1,4 +1,4 @@
-"""Opérations d'un job : check, billing, build, rotate, destroy (README « Commandes Modal exécutées »).
+"""Opérations d'un job : check, billing, build, rotate, destroy, runtime (README « Commandes Modal exécutées »).
 
 Chaque opération reçoit un `Ctx` (job, CLI du job, catalogue) et rend le `result` du job, ou lève
 `JobFailed(code)`. Rien de la sortie de `modal` ne remonte dans un résultat, sauf les valeurs
@@ -10,6 +10,7 @@ import re
 from urllib.parse import urlsplit
 
 from .catalogue import InvalidDefinition, service_env, validate_definition
+from .runtime import service_state
 
 KEY_ID_RE = re.compile(r"^wk-[A-Za-z0-9]+$")
 KEY_SECRET_RE = re.compile(r"^ws-[A-Za-z0-9]+$")
@@ -39,9 +40,9 @@ class Ctx:
     def step(self, name):
         self.job.step = name
 
-    def modal(self, args, *, timeout=None, extra_env=None):
+    def modal(self, args, *, timeout=None, extra_env=None, quiet=False):
         return self.cli.modal(args, op=self.job.op, step=self.job.step, timeout=timeout,
-                              extra_env=extra_env)
+                              extra_env=extra_env, quiet=quiet)
 
 
 def _output(res):
@@ -257,10 +258,28 @@ def op_destroy(ctx):
     return {}
 
 
+def op_runtime(ctx):
+    """État de chaque service chez Modal (runtime.py) : lecture seule, aucun conteneur réveillé."""
+    services = _services(ctx, ctx.job.payload)
+    env = ctx.job.payload["environment"]
+    ctx.step("containers")
+    res = ctx.modal(["container", "list", "-e", env, "--json"])
+    if not res.ok:
+        raise JobFailed(classify_failure(res))
+    data = _parse_json(res.stdout)
+    if not isinstance(data, list):
+        raise JobFailed("modal_unavailable")
+    rows = [c for c in data if isinstance(c, dict)]
+    return {"services": {s["name"]: service_state(ctx, env, s,
+                                                  [c for c in rows if c.get("app_name") == s["name"]])
+                         for s in services}}
+
+
 OPS = {
     "check": op_check,
     "billing": op_billing,
     "build": op_build,
     "rotate": op_rotate,
     "destroy": op_destroy,
+    "runtime": op_runtime,
 }

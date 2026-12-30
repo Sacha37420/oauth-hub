@@ -77,17 +77,17 @@ class ModalCLI:
             env[k] = v
         return env
 
-    def modal(self, args, *, op, step, timeout=None, extra_env=None):
+    def modal(self, args, *, op, step, timeout=None, extra_env=None, quiet=False):
         return self._run([self.settings.modal_bin, *args], op=op, step=step,
                          timeout=timeout or self.settings.default_timeout, extra_env=extra_env,
-                         shown=["modal", *args])
+                         shown=["modal", *args], quiet=quiet)
 
     def python(self, script, *, op, step, timeout=None, extra_env=None):
         return self._run([self.settings.python_bin, script], op=op, step=step,
                          timeout=timeout or self.settings.default_timeout, extra_env=extra_env,
                          shown=["python", os.path.basename(script)])
 
-    def _run(self, argv, *, op, step, timeout, extra_env, shown):
+    def _run(self, argv, *, op, step, timeout, extra_env, shown, quiet=False):
         timed_out = False
         try:
             proc = subprocess.Popen(
@@ -108,7 +108,8 @@ class ModalCLI:
         stdout = out.decode("utf-8", "replace")
         stderr = err.decode("utf-8", "replace")
         tail = "\n".join((stdout + "\n" + stderr).strip().splitlines()[-LOG_TAIL_LINES:])
-        self.log_step(op, step, shown, "timeout" if timed_out else code, tail)
+        # `quiet` : journaux d'un conteneur de l'utilisateur, jamais recopiés dans les nôtres.
+        self.log_step(op, step, shown, "timeout" if timed_out else code, "" if quiet else tail)
         return Result(code, stdout, stderr, timed_out)
 
     def log_step(self, op, step, shown, code, tail=""):
