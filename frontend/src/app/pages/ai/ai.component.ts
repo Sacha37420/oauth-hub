@@ -6,7 +6,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subscription, switchMap, takeWhile, timer } from 'rxjs';
 
-import { AiApp, AiJob, ApiService, HubError, KeyProvider } from '../../core/api.service';
+import { AiApp, AiJob, AiOption, ApiService, HubError, KeyProvider } from '../../core/api.service';
 import { costSentence, errorMessage, stepLabel } from '../ia-textes';
 
 const POLL_MS = 3000;
@@ -112,16 +112,39 @@ export class AiComponent implements OnInit {
   /** Aucun jeton déposé chez aucun fournisseur à clés : renvoi en tête de page. */
   noKeyAtAll(): boolean {
     const list = this.keys();
-    return !!list && list.length > 0 && list.every(k => !k.credential.configured);
+    return !!list && list.length > 0 && list.every(k => !k.credential.configured)
+      && !this.apps().some(a => this.relayed(a));
   }
 
   /** Fournisseurs dont la consommation du mois a atteint le seuil du lab. */
   overBudget(): KeyProvider[] {
-    return (this.keys() ?? []).filter(k => k.cost_month_usd != null && k.cost_month_usd >= k.cap_usd);
+    return (this.keys() ?? []).filter(k => k.cost_month_usd != null && k.cap_usd != null && k.cost_month_usd >= k.cap_usd);
   }
 
   cost(a: AiApp): string {
     return costSentence(a.services);
+  }
+
+  // ── Fournisseur au choix ──────────────────────────────────────────────────
+  /** Le fournisseur relayé choisi pour cette app ; `null` : celui de sa définition. */
+  relayed(a: AiApp): AiOption | null {
+    return a.choice?.options.find(o => o.provider === a.choice?.provider) ?? null;
+  }
+
+  /** Nom du fournisseur de la définition (Modal). */
+  ownName(a: AiApp): string {
+    return this.keyOf(a.provider)?.display_name ?? a.provider;
+  }
+
+  choose(a: AiApp, provider: string, model?: string): void {
+    this.start(a.app);
+    this.api.chooseAi(a.app, provider, model).subscribe({
+      next: (choice) => {
+        this.done(a.app);
+        this.apps.update(list => list.map(x => (x.app === a.app ? { ...x, choice } : x)));
+      },
+      error: (err) => { this.done(a.app); this.fail(a.app, err); this.reload(); },
+    });
   }
 
   /** Erreur de la dernière construction ou du dernier arrêt, lisible. */
@@ -132,7 +155,7 @@ export class AiComponent implements OnInit {
 
   /** L'erreur de la dernière action dans la page, sinon celle de l'activation. */
   shownError(a: AiApp): CardError | null {
-    return this.cardErrors()[a.app] || this.activationError(a);
+    return this.cardErrors()[a.app] || (this.relayed(a) ? null : this.activationError(a));
   }
 
   step(step: string | null): string {
@@ -152,6 +175,11 @@ export class AiComponent implements OnInit {
   focusBanner(): string | null {
     const a = this.focused();
     if (!a) return null;
+    const r = this.relayed(a);
+    if (r) {
+      return r.configured && !r.refused ? null
+        : `L'application « ${a.title} » attend votre clé ${r.display_name} : voir ci-dessous.`;
+    }
     const s = a.activation?.state;
     const t = a.title;
     if (s === 'ready' && !this.isOutdated(a)) return null;

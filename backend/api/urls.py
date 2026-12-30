@@ -17,6 +17,7 @@ from .views_ai import (
     ActivateView,
     AiListView,
     AppDefinitionView,
+    ChoiceView,
     CredentialView,
     JobView,
     KeysView,
@@ -24,6 +25,8 @@ from .views_ai import (
     RotateView,
     RuntimeView,
 )
+
+from .views_relay import RelayChatView
 
 router = SimpleRouter()
 router.register('providers', ProviderViewSet, basename='provider')
@@ -59,6 +62,9 @@ urlpatterns = [
     path('ai/<str:app>/job', JobView.as_view()),
     path('ai/<str:app>/runtime', RuntimeView.as_view()),
     path('ai/<str:app>/key', KeyView.as_view()),
+    # IA au choix : fournisseur relayé (Mistral, Albert) au lieu de celui de la définition.
+    path('ai/<str:app>/choice', ChoiceView.as_view()),
+    path('ai/<str:app>/relay/v1/chat/completions', RelayChatView.as_view()),
 
     *router.urls,
 ]

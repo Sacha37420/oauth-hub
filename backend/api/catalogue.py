@@ -76,8 +76,9 @@ def canonical(definition: dict) -> str:
 
 
 def deployable(definition: dict) -> dict:
-    """La partie d'une définition qui décide d'un déploiement : tout sauf `title` (I1.4 v7)."""
-    return {k: v for k, v in definition.items() if k != 'title'}
+    """La partie d'une définition qui décide d'un déploiement : ni `title` (I1.4 v7), ni
+    `alternatives` (fournisseurs relayés : rien n'est construit pour eux)."""
+    return {k: v for k, v in definition.items() if k not in ('title', 'alternatives')}
 
 
 def sha256(definition: dict) -> str:
@@ -87,15 +88,16 @@ def sha256(definition: dict) -> str:
     return hashlib.sha256(canonical(deployable(definition)).encode()).hexdigest()
 
 
-def validate(body, provider_slugs: set[str], models_for) -> dict:
+def validate(body, provider_slugs: set[str], models_for, relay_slugs: set[str] = frozenset()) -> dict:
     """Valide le contenu de `lab-ai.json`. Rend la définition normalisée.
 
     `provider_slugs` : fournisseurs « clés fixes » actifs ; `models_for(slug)` : modèles du
-    catalogue de l'exécuteur de ce fournisseur. Lève InvalidDefinition(field, detail).
+    catalogue de l'exécuteur de ce fournisseur ; `relay_slugs` : fournisseurs relayés, admis dans
+    `alternatives`. Lève InvalidDefinition(field, detail).
     """
     if not isinstance(body, dict):
         raise InvalidDefinition('body', "La définition doit être un objet JSON.")
-    unknown = set(body) - {'version', 'provider', 'title', 'services'}
+    unknown = set(body) - {'version', 'provider', 'title', 'services', 'alternatives'}
     if unknown:
         raise InvalidDefinition(sorted(unknown)[0], "Champ inconnu.")
     title = None
@@ -142,4 +144,13 @@ def validate(body, provider_slugs: set[str], models_for) -> dict:
     normalized = {'version': 1, 'provider': provider, 'services': out}
     if title is not None:
         normalized['title'] = title
+    if 'alternatives' in body:
+        alternatives = body['alternatives']
+        if not isinstance(alternatives, list) or not alternatives \
+                or not all(isinstance(a, str) and a in relay_slugs for a in alternatives) \
+                or len(set(alternatives)) != len(alternatives):
+            raise InvalidDefinition('alternatives', "Fournisseurs inconnus, inactifs ou en double.")
+        if any(s['kind'] != 'chat' for s in out):
+            raise InvalidDefinition('alternatives', "Réservé aux apps dont tous les services sont « chat ».")
+        normalized['alternatives'] = alternatives
     return normalized

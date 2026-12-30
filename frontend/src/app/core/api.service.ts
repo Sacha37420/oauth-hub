@@ -75,8 +75,11 @@ export interface KeyProvider {
   };
   cost_month_usd: number | null;
   cost_at: string | null;
-  cap_usd: number;
-  credit_usd: number;
+  /** `null` : le lab ne suit pas la dépense de ce fournisseur (Mistral, Albert). */
+  cap_usd: number | null;
+  credit_usd: number | null;
+  /** Le fournisseur a refusé la clé pendant un appel : à remplacer. */
+  refused?: boolean;
 }
 
 /** Corps de `PUT /api/keys/<slug>/credential/` : un champ par
@@ -109,6 +112,22 @@ export interface AiActivation {
   outdated: boolean;
 }
 
+/** Fournisseur déjà en service (Mistral, Albert), relayé par oauth-hub : rien à construire. */
+export interface AiOption {
+  provider: string;
+  display_name: string;
+  models: { id: string; label: string }[];
+  configured: boolean;
+  refused: boolean;
+}
+
+/** Fournisseur choisi pour une app ; `model` : `null` pour celui de sa définition. */
+export interface AiChoice {
+  provider: string;
+  model: string | null;
+  options: AiOption[];
+}
+
 /** Une ligne de `GET /api/ai/`. */
 export interface AiApp {
   app: string;
@@ -117,6 +136,8 @@ export interface AiApp {
   provider: string;
   services: AiService[];
   activation: AiActivation | null;
+  /** `null` : l'app n'admet que le fournisseur de sa définition. */
+  choice: AiChoice | null;
 }
 
 /** `POST /api/ai/<app>/activate` : 202 (job lancé) ou 200 (déjà prêt). */
@@ -238,6 +259,12 @@ export class ApiService {
   // ── Mes IA (environnements par app) ───────────────────────────────────────
   listAi(): Observable<AiApp[]> {
     return this.http.get<AiApp[]>(`${this.base}/api/ai/`);
+  }
+
+  chooseAi(app: string, provider: string, model?: string): Observable<AiChoice> {
+    return this.http.put<AiChoice>(
+      `${this.base}/api/ai/${encodeURIComponent(app)}/choice`, { provider, ...(model ? { model } : {}) },
+    );
   }
 
   activateAi(app: string): Observable<ActivateResponse> {

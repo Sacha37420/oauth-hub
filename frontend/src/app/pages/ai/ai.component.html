@@ -3,11 +3,11 @@
   <header class="intro">
     <h2>Mes IA</h2>
     <p>
-      Commencez par <a routerLink="/keys" class="link-inline">« Mes clés »</a> : sans le jeton de
-      votre compte Modal, rien ne peut être activé ici. Ensuite, activez l'IA de chaque
-      application qui en a besoin : le lab la construit dans <strong>votre</strong> compte Modal,
-      sur votre crédit. L'application n'obtient une clé qu'en votre nom, et seulement tant que
-      son IA est activée ici.
+      Commencez par <a routerLink="/keys" class="link-inline">« Mes clés »</a>. Avec Modal, activez
+      ensuite l'IA de chaque application qui en a besoin : le lab la construit dans
+      <strong>votre</strong> compte, sur votre crédit. Certaines applications acceptent aussi
+      Mistral ou Albert : rien à construire, votre clé suffit. Dans tous les cas, une application
+      n'utilise l'IA qu'en votre nom.
     </p>
   </header>
 
@@ -63,7 +63,10 @@
             <h3>{{ a.title }}</h3>
           </div>
           <div class="status-block">
-            @if (!a.activation) {
+            @if (relayed(a); as r) {
+              @if (r.configured && !r.refused) { <span class="badge badge-ok">Prête</span> }
+              @else { <span class="badge badge-off">{{ r.refused ? 'Clé refusée' : 'Clé à déposer' }}</span> }
+            } @else if (!a.activation) {
               <span class="badge">Non activée</span>
             } @else {
               @switch (a.activation.state) {
@@ -79,6 +82,49 @@
           </div>
         </div>
 
+        @if (a.choice; as c) {
+          <div class="choice">
+            <label>
+              <span>IA utilisée</span>
+              <select [value]="c.provider" [disabled]="!!pending()[a.app]"
+                      (change)="choose(a, $any($event.target).value)">
+                <option [value]="a.provider" [selected]="c.provider === a.provider">{{ ownName(a) }}</option>
+                @for (o of c.options; track o.provider) {
+                  <option [value]="o.provider" [selected]="c.provider === o.provider">{{ o.display_name }}</option>
+                }
+              </select>
+            </label>
+            @if (relayed(a); as r) {
+              <label>
+                <span>Modèle</span>
+                <select [value]="c.model" [disabled]="!!pending()[a.app]"
+                        (change)="choose(a, r.provider, $any($event.target).value)">
+                  @for (m of r.models; track m.id) {
+                    <option [value]="m.id" [selected]="c.model === m.id">{{ m.label }}</option>
+                  }
+                </select>
+              </label>
+            }
+          </div>
+        }
+
+        @if (relayed(a); as r) {
+          <p class="cost">
+            Ce que l'application envoie à l'IA (textes de pages, consignes) part chez
+            {{ r.display_name }}, avec votre clé et sur votre compte.
+          </p>
+          @if (!r.configured || r.refused) {
+            <p class="muted">
+              {{ r.refused ? r.display_name + ' refuse votre clé : remplacez-la dans' : 'Déposez votre clé ' + r.display_name + ' dans' }}
+              <a routerLink="/keys" class="link">« Mes clés »</a>
+            </p>
+          }
+          @if (isRunning(a)) {
+            <p class="muted">
+              L'IA construite dans votre compte {{ ownName(a) }} reste en place, sans frais au repos.
+            </p>
+          }
+        } @else {
         <ul class="services" aria-label="Modèles">
           @for (s of a.services; track s.name) {
             <li>
@@ -115,6 +161,8 @@
           }
         }
 
+        }
+
         @if (shownError(a); as ce) {
           <div class="banner banner-error" role="alert">
             <span>
@@ -136,6 +184,9 @@
           </div>
         }
 
+        @if (relayed(a)) {
+          @if (pending()[a.app]) { <span class="waiting" role="status">Envoi…</span> }
+        } @else {
         <div class="actions">
           @if (canActivate(a)) {
             <button type="button" class="btn btn-primary"
@@ -164,6 +215,7 @@
             Déposez d'abord votre jeton Modal :
             <a routerLink="/keys" class="link">« Mes clés »</a>
           </p>
+        }
         }
       </section>
     } @empty {

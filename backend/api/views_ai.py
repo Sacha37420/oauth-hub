@@ -29,8 +29,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import catalogue, runner
-from .models import Activation, AppDefinition, KeyHandoff, Provider, UserCredential
+from . import catalogue, relay, runner
+from .models import Activation, AiChoice, AppDefinition, KeyHandoff, Provider, UserCredential
 from .permissions import LabUserOnly, WritableFromHubOnly
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,19 @@ def _definition(app: str) -> AppDefinition | None:
     return (AppDefinition.objects.select_related('provider')
             .filter(app=app, provider__kind=Provider.KIND_STATIC_KEYS, provider__enabled=True)
             .order_by('provider_id').first())
+
+
+def _alternatives(definition: AppDefinition) -> list[Provider]:
+    """Fournisseurs relayés que cette app admet, dans l'ordre de sa définition."""
+    slugs = definition.definition.get('alternatives') or []
+    found = {p.pk: p for p in _static_providers().filter(pk__in=slugs) if p.is_relay}
+    return [found[s] for s in slugs if s in found]
+
+
+def _choice(definition: AppDefinition, sub: str) -> AiChoice | None:
+    """Le choix de l'utilisateur, s'il est toujours admis par l'app et le lab."""
+    choice = AiChoice.objects.select_related('provider').filter(app=definition.app, owner_sub=sub).first()
+    return choice if choice and choice.provider in _alternatives(definition) else None
 
 
 def _token(cred: UserCredential, provider: Provider) -> dict:
@@ -270,6 +283,7 @@ class KeysView(APIView):
                 'cost_at': cred.cost_at.isoformat() if cred and cred.cost_at else None,
                 'cap_usd': conf.get('cap_usd'),
                 'credit_usd': conf.get('credit_usd'),
+                **({'refused': bool(cred and cred.refused)} if provider.is_relay else {}),
             })
         return Response(out)
 
@@ -281,7 +295,7 @@ class CredentialView(APIView):
 
     def put(self, request, slug: str):
         provider = _static_providers().filter(pk=slug).first()
-        if provider is None or not provider.runner:
+        if provider is None or not (provider.runner or provider.is_relay):
             return _err(404, 'not_found')
         body = request.data if isinstance(request.data, dict) else None
         if body is None:
@@ -301,6 +315,14 @@ class CredentialView(APIView):
             return _err(400, 'invalid', field='label')
 
         user = request.user
+        if provider.is_relay:
+            code = relay.check(provider, values)
+            if code:
+                _log('credential_put', provider.pk, uid=user.uid, azp=user.client_id, ok=False, code=code)
+                return Response({'code': code, 'detail': f'{provider.display_name} refuse cette clé.'
+                                 if code == 'credential_refused' else DETAILS['modal_unavailable']},
+                                status=400 if code == 'credential_refused' else 503)
+            return self._save(user, provider, values, label)
         if _user_has_pending_job(user.sub):
             return _err(409, 'busy')
         # Vérifié chez le fournisseur AVANT tout enregistrement : refusé ⇒ rien n'est gardé.
@@ -320,11 +342,14 @@ class CredentialView(APIView):
             if code == 'credential_refused':
                 return _err(400, 'credential_refused')
             return _err(503, 'modal_unavailable')
+        return self._save(user, provider, values, label)
 
+    @staticmethod
+    def _save(user, provider: Provider, values: dict, label: str) -> Response:
         cred = UserCredential.objects.filter(provider=provider, owner_sub=user.sub).first() \
             or UserCredential(provider=provider, owner_sub=user.sub)
         cred.owner_uid, cred.owner_email, cred.label = user.uid, user.email, label.strip()
-        cred.secret = values
+        cred.secret, cred.refused = values, False
         # Un autre compte peut avoir été déposé : la consommation relevée n'est plus la sienne.
         cred.cost_month_usd, cred.cost_at, cred.billing_job_id = None, None, ''
         cred.save()
@@ -347,6 +372,55 @@ class CredentialView(APIView):
 
 def _app_or_404(app: str) -> AppDefinition | None:
     return _definition(app) if APP_RE.match(app or '') else None
+
+
+def _choice_payload(definition: AppDefinition, sub: str) -> dict | None:
+    """`None` : l'app n'admet que le fournisseur de sa définition."""
+    alternatives = _alternatives(definition)
+    if not alternatives:
+        return None
+    choice = _choice(definition, sub)
+    creds = {c.provider_id: c for c in UserCredential.objects.filter(owner_sub=sub, provider__in=alternatives)}
+    return {
+        'provider': choice.provider_id if choice else definition.provider_id,
+        'model': choice.model if choice else None,
+        'options': [{
+            'provider': p.pk, 'display_name': p.display_name, 'models': p.chat_models,
+            'configured': p.pk in creds, 'refused': p.pk in creds and creds[p.pk].refused,
+        } for p in alternatives],
+    }
+
+
+class ChoiceView(APIView):
+    """PUT /api/ai/<app>/choice {"provider", "model"?} — quel fournisseur sert cette app pour moi.
+
+    Le fournisseur de la définition ⇒ le choix est effacé (retour à l'`Activation`). Un
+    fournisseur relayé peut être choisi avant d'avoir déposé sa clé : la remise de clé
+    répond alors `not_ready`.
+    """
+
+    permission_classes = [IsAuthenticated, LabUserOnly, WritableFromHubOnly]
+
+    def put(self, request, app: str):
+        definition = _app_or_404(app)
+        if definition is None:
+            return _err(404, 'not_found')
+        body = request.data if isinstance(request.data, dict) else {}
+        slug, user = body.get('provider'), request.user
+        if slug == definition.provider_id:
+            AiChoice.objects.filter(app=app, owner_sub=user.sub).delete()
+        else:
+            provider = next((p for p in _alternatives(definition) if p.pk == slug), None)
+            if provider is None:
+                return _err(400, 'invalid', field='provider')
+            ids = [m['id'] for m in provider.chat_models]
+            model = body.get('model') or ids[0]
+            if model not in ids:
+                return _err(400, 'invalid', field='model')
+            AiChoice.objects.update_or_create(
+                app=app, owner_sub=user.sub, defaults={'provider': provider, 'model': model})
+        _log('choice', slug, app=app, uid=user.uid, azp=user.client_id, ok=True)
+        return Response(_choice_payload(definition, user.sub))
 
 
 class AiListView(APIView):
@@ -373,6 +447,7 @@ class AiListView(APIView):
                     'gpu': (models.get(s['model']) or {}).get('gpu'),
                 } for s in definition.definition['services']],
                 'activation': _activation_payload(act, definition),
+                'choice': _choice_payload(definition, request.user.sub),
             })
         return Response(out)
 
@@ -639,7 +714,8 @@ class AppDefinitionView(APIView):
             return _err(403, 'forbidden')
         slugs = set(_static_providers().exclude(runner='').values_list('pk', flat=True))
         try:
-            definition = catalogue.validate(request.data, slugs, _models_for)
+            definition = catalogue.validate(request.data, slugs, _models_for,
+                                            {p.pk for p in _static_providers() if p.is_relay})
         except catalogue.InvalidDefinition as exc:
             return Response({'detail': exc.detail, 'code': 'invalid', 'field': exc.field}, status=400)
         sha = catalogue.sha256(definition)
@@ -688,6 +764,9 @@ class KeyView(APIView):
             sub = user.sub
         definition = _app_or_404(app)
         provider = definition.provider if definition else None
+        choice = _choice(definition, sub) if definition else None
+        if choice is not None:
+            return self._relayed(user, app, sub, definition, choice.provider)
         act = None
         if provider is not None and sub:
             act = _sync(Activation.objects.select_related('provider').filter(
@@ -709,4 +788,21 @@ class KeyView(APIView):
             'app': app, 'auth_scheme': provider.auth_scheme,
             'key_id': act.key_id, 'key_secret': act.key_secret,
             'endpoints': dict(act.endpoints or {}),
+        }))
+
+    @staticmethod
+    def _relayed(user, app: str, sub: str, definition: AppDefinition, provider: Provider) -> Response:
+        """Même forme qu'une clé d'environnement, mais l'adresse est celle du relais d'oauth-hub
+        et le secret un ticket court : la clé du compte de l'utilisateur ne sort pas."""
+        cred = UserCredential.objects.filter(provider=provider, owner_sub=sub).first()
+        ok = cred is not None and not cred.refused
+        _log('key', provider.pk, app=app, uid=cred.owner_uid if cred else '', azp=user.client_id,
+             ok=ok, code='' if ok else 'not_ready')
+        if not ok:
+            return _err(409, 'not_ready', state='error' if cred else None, manage_url=AI_URL)
+        base = f"{settings.OAUTH_HUB_INTERNAL_URL.rstrip('/')}/api/ai/{app}/relay"
+        return _no_store(Response({
+            'app': app, 'auth_scheme': provider.auth_scheme,
+            'key_id': relay.KEY_ID, 'key_secret': relay.ticket(app, sub, provider.pk),
+            'endpoints': {s['name']: base for s in definition.definition['services']},
         }))

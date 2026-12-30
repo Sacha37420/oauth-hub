@@ -58,6 +58,16 @@ class Provider(models.Model):
         max_length=40, blank=True,
         help_text="static_keys : nom de l'exécuteur interne (vide = aucun).",
     )
+    # Fournisseur à API déjà en service (Mistral, Albert) : rien à construire, oauth-hub
+    # relaie lui-même les appels (`views_relay.py`) et la clé de l'utilisateur ne sort pas.
+    api_base = models.URLField(
+        max_length=200, blank=True,
+        help_text="static_keys sans exécuteur : base de l'API compatible OpenAI (…/v1).",
+    )
+    chat_models = models.JSONField(
+        default=list, blank=True,
+        help_text="Modèles proposés, le premier par défaut : [{id, label}].",
+    )
     # Facultatifs pour un fournisseur static_keys ; exigés pour oauth2 par le
     # sérialiseur (ProviderSerializer.validate).
     authorization_url = models.URLField(
@@ -138,6 +148,10 @@ class Provider(models.Model):
         if self.kind != self.KIND_OAUTH2:
             return False
         return bool(self.client_id and self.has_client_secret and self.enabled)
+
+    @property
+    def is_relay(self) -> bool:
+        return self.kind == self.KIND_STATIC_KEYS and bool(self.api_base and self.chat_models)
 
     def scopes_as_param(self, scopes: str = '') -> str:
         """Assemble le paramètre `scope` avec le séparateur attendu par le site."""
@@ -384,6 +398,8 @@ class UserCredential(models.Model):
     cost_at = models.DateTimeField(null=True, blank=True)
     # Relevé de consommation en cours chez l'exécuteur (au plus un à la fois).
     billing_job_id = models.CharField(max_length=64, blank=True)
+    # Le fournisseur a refusé cette clé (401) pendant un appel relayé : à remplacer.
+    refused = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'user_credentials'
@@ -481,10 +497,33 @@ class Activation(models.Model):
         self.key_secret_encrypted = crypto.encrypt(value or '')
 
 
+class AiChoice(models.Model):
+    """Le fournisseur relayé qu'un utilisateur a choisi pour l'IA d'une app.
+
+    Pas de ligne : le fournisseur de la définition (Modal), avec son `Activation`. Comme
+    elle, la ligne est le consentement : l'app peut appeler ce fournisseur en son nom.
+    """
+
+    app = models.CharField(max_length=63)
+    owner_sub = models.CharField(max_length=255)
+    provider = models.ForeignKey(Provider, on_delete=models.CASCADE, related_name='choices')
+    model = models.CharField(max_length=100)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ai_choices'
+        constraints = [
+            models.UniqueConstraint(fields=['app', 'owner_sub'], name='uniq_ai_choice'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.app} pour {self.owner_sub} → {self.provider_id}'
+
+
 class KeyHandoff(models.Model):
     """Journal : chaque remise de clé et chaque opération sur le compte d'un utilisateur."""
 
-    KINDS = [(k, k) for k in ('key', 'credential_put', 'build', 'destroy', 'rotate')]
+    KINDS = [(k, k) for k in ('key', 'credential_put', 'build', 'destroy', 'rotate', 'choice')]
 
     at = models.DateTimeField(auto_now_add=True)
     provider = models.CharField(max_length=64)

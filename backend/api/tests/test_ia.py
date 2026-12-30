@@ -554,7 +554,7 @@ class ActivationTests(IaTestCase):
             'app': 'craft-lab', 'title': 'craft-lab', 'provider': 'modal',  # title : v7, repli app
             'services': [{'name': 'chat', 'kind': 'chat', 'model': 'petit-chat', 'gpu': 'L4'},
                          {'name': 'image', 'kind': 'image', 'model': 'dessin', 'gpu': 'cpu'}],
-            'activation': None}])
+            'activation': None, 'choice': None}])
         self.ex.hold.add('build')
         resp = self.active()
         self.assertEqual(resp.status_code, 202)
