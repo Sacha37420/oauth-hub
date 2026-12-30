@@ -109,6 +109,21 @@ class RelaisTests(IaTestCase):
             with self.subTest(op=op):
                 self.assertEqual(definition, {k: v for k, v in DEF.items() if k != 'alternatives'})
 
+    def test_etat_du_modele_suit_le_choix(self):
+        url = '/api/ai/craft-lab/runtime'
+        self.pret()
+        self.choisit()
+        self.assertEqual(self.get(url, self.alice_craft).json()['code'], 'not_ready')      # pas de clé
+        self.depose_cle()
+        corps = self.get(url, self.alice_craft).json()
+        self.assertEqual((corps['provider'], corps['services']['chat']['state'], corps['refreshing']),
+                         ('mistral', 'ready', False))
+        UserCredential.objects.filter(provider_id='mistral').update(refused=True)
+        self.assertEqual(self.get(url, self.alice_craft).json()['state'], 'error')
+        self.assertEqual([p for p in self.ex.posts if p['op'] == 'runtime'], [])            # Modal pas interrogé
+        self.choisit('modal')
+        self.assertEqual(self.get(url, self.alice_craft).json()['provider'], 'modal')
+
     def test_app_sans_alternatives(self):
         self.definit(body=DEF_CRAFT)
         self.assertIsNone(self.get('/api/ai/', self.alice).json()[0]['choice'])

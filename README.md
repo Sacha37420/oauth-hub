@@ -625,12 +625,13 @@ remise ni activation** (409 `budget_reached`) jusqu'au mois suivant. La vraie ga
 **limite de dépense** que chaque titulaire règle lui-même dans Modal (Settings → Usage & Billing), la
 plus basse possible — 0 $ si Modal l'accepte (la documentation de Modal ne le garantit pas).
 
-**`GET /api/ai/<app>/runtime`** : `200 {"app", "services": {"<service>": {"state", "phase", "since",
+**`GET /api/ai/<app>/runtime`** : `200 {"app", "provider", "services": {"<service>": {"state", "phase", "since",
 "error"}} | null, "error_code": str|null, "checked_at": ISO|null, "refreshing": bool}`. Ne bloque jamais :
 rend le dernier relevé et en lance un nouveau s'il a plus de 15 s (`refreshing` ⇒ rappeler). `services`
 est `null` tant qu'aucun relevé n'a abouti ; `error_code` dit alors pourquoi. Valeurs de `state`,
 `phase`, `error` : `modal/README.md`, opération `runtime`. `409 not_ready` (avec `state`) ou
 `not_configured` comme les autres routes, `403`, `404`. Lecture seule : ne réveille pas le GPU, ne coûte rien.
+Si l'utilisateur a choisi Mistral ou Albert, `provider` le dit et chaque service est `ready` : rien ne démarre.
 
 **`lab-ai.json`** (corps de `PUT /api/ai/apps/<app>/`) : `{"version": 1, "provider": "modal",
 "title"?: "<nom lisible>", "services": [{"name", "kind", "model"}]}` — 1 à 3 services, `model` pris
