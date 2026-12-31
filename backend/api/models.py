@@ -537,3 +537,83 @@ class KeyHandoff(models.Model):
     class Meta:
         db_table = 'key_handoffs'
         ordering = ['-at']
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Envoi d'emails : un compte SMTP par personne, un compte de repli pour le lab
+# ══════════════════════════════════════════════════════════════════════════════
+
+class SmtpAccount(models.Model):
+    """Un compte d'envoi : celui d'une personne (rattaché à son `sub`), ou celui de repli du lab."""
+
+    USER, FALLBACK = 'user', 'fallback'
+
+    kind = models.CharField(max_length=10, choices=[(USER, USER), (FALLBACK, FALLBACK)])
+    # Vide pour le repli : la contrainte d'unicité n'en permet donc qu'un.
+    owner_sub = models.CharField(max_length=255, blank=True, default='')
+    owner_uid = models.CharField(max_length=255, blank=True, default='')
+    host = models.CharField(max_length=253)
+    port = models.PositiveIntegerField()
+    security = models.CharField(max_length=10)
+    username = models.CharField(max_length=254, blank=True, default='')
+    password_encrypted = models.TextField(blank=True, default='')
+    from_email = models.CharField(max_length=320)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=255, blank=True, default='')
+    # Dernier envoi, écrits par `QuerySet.update()` : `updated_at` ne bouge pas.
+    last_ok_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=400, blank=True, default='')
+    last_error_at = models.DateTimeField(null=True, blank=True)
+    last_test_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'smtp_accounts'
+        constraints = [
+            models.UniqueConstraint(fields=['kind', 'owner_sub'], name='uniq_smtp_account'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.kind} {self.owner_uid}'.strip()
+
+    def as_dict(self) -> dict:
+        """Avec le mot de passe en clair : pour `smtp.validate` et `smtp.send` seulement."""
+        return {'host': self.host, 'port': self.port, 'security': self.security,
+                'username': self.username, 'from_email': self.from_email,
+                'password': crypto.decrypt(self.password_encrypted)}
+
+
+class MailApp(models.Model):
+    """Une app du lab autorisée à envoyer des emails par oauth-hub, et son propriétaire."""
+
+    app = models.CharField(primary_key=True, max_length=63)
+    # Compte de service qui appelle (`<app>-admin`), et client du frontend dont viennent les
+    # jetons d'utilisateurs présentés comme preuve de « la personne connectée ».
+    service_client = models.CharField(max_length=255, unique=True)
+    frontend_client = models.CharField(max_length=255)
+    owner_uid = models.CharField(max_length=255)
+    enabled = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=255, blank=True, default='')
+
+    class Meta:
+        db_table = 'mail_apps'
+        ordering = ['app']
+
+    def __str__(self) -> str:
+        return self.app
+
+
+class MailLog(models.Model):
+    """Journal des envois. Ni destinataire, ni objet, ni contenu : seulement de quoi compter."""
+
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+    app = models.CharField(max_length=63)
+    source = models.CharField(max_length=10, blank=True)
+    account_uid = models.CharField(max_length=255, blank=True)
+    recipients = models.PositiveIntegerField()
+    ok = models.BooleanField()
+    code = models.CharField(max_length=40, blank=True)
+
+    class Meta:
+        db_table = 'mail_log'
+        ordering = ['-at']

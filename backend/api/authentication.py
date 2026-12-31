@@ -34,7 +34,7 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from django.conf import settings
 
-from .models import TrustedClient
+from .models import MailApp, TrustedClient
 
 
 class KeycloakUser:
@@ -79,6 +79,16 @@ class KeycloakUser:
         }
         return bool(admin_groups & set(self.groups))
 
+    @property
+    def is_lab_admin(self) -> bool:
+        """Administrateur du LAB (`admins`), pas seulement du coffre : compte d'envoi de repli."""
+        return bool(settings.OAUTH_HUB_LAB_ADMIN_GROUPS & set(self.groups))
+
+
+def _is_client_credentials(claims: dict) -> bool:
+    """Jeton obtenu par le client lui-même, et non par une personne passée par ce client."""
+    return claims.get('preferred_username') == f"service-account-{str(claims.get('azp')).lower()}"
+
 
 class KeycloakServiceUser:
     """Compte de service d'une app à IA (`<app>-admin`, client_credentials).
@@ -101,6 +111,7 @@ class KeycloakServiceUser:
     def __init__(self, client_id: str, app: str, claims: dict) -> None:
         self.client_id = client_id
         self.app = app
+        self.is_client_credentials = _is_client_credentials(claims)
         self.claims = claims
         self.sub = ''
         self.uid = ''
@@ -127,20 +138,13 @@ class KeycloakJWTAuthentication(BaseAuthentication):
             cls._jwks_client = PyJWKClient(jwks_uri, cache_keys=True)
         return cls._jwks_client
 
-    def authenticate(self, request):
-        auth_header = request.headers.get('Authorization', '')
-        if not auth_header.startswith('Bearer '):
-            # Pas de repli sur ?token= ici, contrairement à `storage` : aucune
-            # réponse de cette API n'est destinée à une balise <img> ou à un
-            # loader tiers, et un jeton amont GitHub n'a rien à faire dans une
-            # URL (journaux d'accès, Referer, historique du navigateur).
-            return None
-        token = auth_header[7:]
-
+    @classmethod
+    def decode(cls, token: str) -> dict:
+        """Signature et expiration seulement : l'appelant contrôle `azp` et le reste."""
         try:
-            client = self._get_jwks_client()
+            client = cls._get_jwks_client()
             signing_key = client.get_signing_key_from_jwt(token)
-            claims = jwt.decode(
+            return jwt.decode(
                 token,
                 signing_key.key,
                 algorithms=['RS256'],
@@ -162,6 +166,18 @@ class KeycloakJWTAuthentication(BaseAuthentication):
             # forgé avec un `kid` quelconque provoquait une erreur 500.
             raise AuthenticationFailed('Token invalide : clé de signature introuvable.') from exc
 
+    def authenticate(self, request):
+        auth_header = request.headers.get('Authorization', '')
+        if not auth_header.startswith('Bearer '):
+            # Pas de repli sur ?token= ici, contrairement à `storage` : aucune
+            # réponse de cette API n'est destinée à une balise <img> ou à un
+            # loader tiers, et un jeton amont GitHub n'a rien à faire dans une
+            # URL (journaux d'accès, Referer, historique du navigateur).
+            return None
+        token = auth_header[7:]
+
+        claims = self.decode(token)
+
         azp = claims.get('azp')
         # Clients intégrés du realm (`admin-cli` en tête) : refusés AVANT toute
         # autre liste, même si un `.env` les nommait dans OAUTH_HUB_AI_APPS.
@@ -172,6 +188,11 @@ class KeycloakJWTAuthentication(BaseAuthentication):
         service = settings.OAUTH_HUB_AI_APPS.get(azp)
         if service is not None and azp != settings.KEYCLOAK_CLIENT_ID:
             return KeycloakServiceUser(azp, service['app'], claims), token
+
+        # Compte de service d'une app qui envoie des emails sans avoir d'IA : `app` vide, donc
+        # aucune route d'IA ne le reconnaît ; seule `POST /api/mail/send` l'accepte.
+        if _is_client_credentials(claims) and MailApp.objects.filter(service_client=azp, enabled=True).exists():
+            return KeycloakServiceUser(azp, '', claims), token
 
         trusted = TrustedClient.is_trusted(azp)
         ai_frontend_apps = frozenset(

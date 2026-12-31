@@ -28,6 +28,16 @@ from .views_ai import (
 
 from .views_relay import RelayChatView
 
+from .views_smtp import (
+    FallbackSmtpTestView,
+    FallbackSmtpView,
+    MailAppListView,
+    MailAppView,
+    MailSendView,
+    MySmtpTestView,
+    MySmtpView,
+)
+
 router = SimpleRouter()
 router.register('providers', ProviderViewSet, basename='provider')
 router.register('trusted-clients', TrustedClientViewSet, basename='trusted-client')
@@ -65,6 +75,15 @@ urlpatterns = [
     # IA au choix : fournisseur relayé (Mistral, Albert) au lieu de celui de la définition.
     path('ai/<str:app>/choice', ChoiceView.as_view()),
     path('ai/<str:app>/relay/v1/chat/completions', RelayChatView.as_view()),
+
+    # Envoi d'emails : comptes SMTP, apps autorisées, envoi pour une app.
+    path('smtp/', MySmtpView.as_view()),
+    path('smtp/test', MySmtpTestView.as_view()),
+    path('smtp/fallback/', FallbackSmtpView.as_view()),
+    path('smtp/fallback/test', FallbackSmtpTestView.as_view()),
+    path('smtp/apps/', MailAppListView.as_view()),
+    path('smtp/apps/<str:app>/', MailAppView.as_view()),
+    path('mail/send', MailSendView.as_view()),
 
     *router.urls,
 ]

@@ -124,6 +124,18 @@ coût, la vraie portée d'un jeton Modal et chaque échec.
 - [x] Les deux pages dans un navigateur, vrai oauth-hub et vrai robot-lab (Mistral et Keycloak simulés) : clé refusée, clé acceptée, choix du modèle, appels relayés
 **Vérifié le :** 2026-12-30 — non déployé. 232 tests backend OK (1 sauté).
 
+## Lot 9 — Envoi d'emails : un SMTP par personne, un repli pour le lab   ·   statut : livré
+**Objectif :** décision du propriétaire du 2026-12-30 : le SMTP se règle dans oauth-hub, une fois ; les apps envoient par oauth-hub sans voir de mot de passe.
+**Tâches :**
+- [x] Comptes chiffrés (`SmtpAccount`, migration `0010`), compte de repli réservé à `admins`, essai vers sa propre adresse
+- [x] `POST /api/mail/send` : compte de service de l'app, jeton de la personne en preuve ; ordre personne, propriétaire, repli
+- [x] Page « Mon email » (`/email`)
+**Hors de ce lot (autres dépôts) :** `lab-admin` (« Nouvel utilisateur »), Keycloak (« mot de passe oublié »), `restauration`, `pro-domicile`, retrait des profils SMTP du moteur.
+**Tests à passer avant de clore le lot :**
+- [x] `api/tests/test_smtp.py` (vrai serveur SMTP local) ; `ng build`
+- [ ] Ⓟ Envoi réel par Gmail depuis la page, après déploiement
+**Vérifié le :** 2026-12-30 — non déployé. 262 tests backend OK (1 sauté).
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 98 tests OK, puis `up -d --no-build` ; ports

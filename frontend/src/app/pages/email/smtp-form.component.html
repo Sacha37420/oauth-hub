@@ -1,0 +1,80 @@
+@let d = draft();
+@let p = prefix();
+
+@if (account(); as a) {
+  <dl class="facts">
+    <dt>Expéditeur</dt><dd>{{ a.from_email }}</dd>
+    <dt>Dernier envoi réussi</dt>
+    <dd>{{ a.last_ok_at ? (a.last_ok_at | date:'dd/MM/yyyy HH:mm') : 'aucun depuis l’enregistrement' }}</dd>
+  </dl>
+  @if (a.last_error) {
+    <p class="banner banner-warn">
+      Dernier envoi en échec le {{ a.last_error_at | date:'dd/MM/yyyy HH:mm' }} : {{ a.last_error }}
+    </p>
+  }
+}
+
+<form class="form" #f="ngForm" (ngSubmit)="save(f)">
+  <div class="row">
+    <div class="field grow">
+      <label [attr.for]="p + '-host'">Serveur SMTP</label>
+      <input [id]="p + '-host'" name="host" type="text" required autocomplete="off" [(ngModel)]="d.host"
+             [attr.aria-invalid]="errorField() === 'host'" />
+    </div>
+    <div class="field">
+      <label [attr.for]="p + '-port'">Port</label>
+      <input [id]="p + '-port'" name="port" type="number" required min="1" max="65535" [(ngModel)]="d.port"
+             [attr.aria-invalid]="errorField() === 'port'" />
+    </div>
+    <div class="field">
+      <label [attr.for]="p + '-security'">Sécurité</label>
+      <select [id]="p + '-security'" name="security" [(ngModel)]="d.security"
+              [attr.aria-invalid]="errorField() === 'security'">
+        <option value="starttls">STARTTLS (587)</option>
+        <option value="ssl">SSL/TLS (465)</option>
+        <option value="none">Aucune, sans identifiant</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="field">
+    <label [attr.for]="p + '-from'">Adresse d'expéditeur</label>
+    <input [id]="p + '-from'" name="from_email" type="email" required autocomplete="off" [(ngModel)]="d.from_email"
+           [attr.aria-invalid]="errorField() === 'from_email'" />
+  </div>
+
+  <div class="field">
+    <label [attr.for]="p + '-user'">Identifiant</label>
+    <input [id]="p + '-user'" name="username" type="text" autocomplete="off" [(ngModel)]="d.username"
+           [attr.aria-invalid]="errorField() === 'username'" />
+    <small>Souvent votre adresse email complète.</small>
+  </div>
+
+  <div class="field">
+    <label [attr.for]="p + '-password'">Mot de passe</label>
+    <input [id]="p + '-password'" name="password" type="password" autocomplete="new-password" [(ngModel)]="d.password"
+           [placeholder]="account()?.has_password ? 'Enregistré : laisser vide pour le garder' : ''"
+           [attr.aria-invalid]="errorField() === 'password'" />
+    <small>
+      Avec Gmail, il faut un
+      <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">mot de passe d'application</a>,
+      pas celui de votre compte Google.
+    </small>
+  </div>
+
+  @if (error()) { <p class="banner banner-error" role="alert">{{ error() }}</p> }
+  @if (notice()) { <p class="banner banner-ok" role="status">{{ notice() }}</p> }
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary" [disabled]="busy() !== ''">
+      {{ busy() === 'save' ? 'Enregistrement…' : 'Enregistrer' }}
+    </button>
+    @if (account()) {
+      <button type="button" class="btn" (click)="test()" [disabled]="busy() !== '' || f.dirty"
+              [title]="f.dirty ? 'Enregistrez d’abord vos modifications' : ''">
+        {{ busy() === 'test' ? 'Envoi…' : 'M’envoyer un essai' }}
+      </button>
+      <button type="button" class="btn btn-ghost btn-danger" (click)="remove()" [disabled]="busy() !== ''">Retirer</button>
+    }
+  </div>
+</form>

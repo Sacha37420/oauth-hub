@@ -168,6 +168,47 @@ export interface AiJob {
   error_code: string | null;
 }
 
+// ── Envoi d'emails ──────────────────────────────────────────────────────────
+
+export type SmtpSecurity = 'starttls' | 'ssl' | 'none';
+/** Segment d'URL : mon compte, ou le compte de repli du lab. */
+export type SmtpTarget = '' | 'fallback/';
+
+/** Un compte d'envoi. Le mot de passe n'est jamais rendu. */
+export interface SmtpAccount {
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  username: string;
+  from_email: string;
+  has_password: boolean;
+  updated_at: string;
+  last_ok_at: string | null;
+  last_error: string;
+  last_error_at: string | null;
+}
+
+/** `password` vide : garder l'ancien (refusé si le serveur ou l'identifiant change). */
+export type SmtpDraft = Pick<SmtpAccount, 'host' | 'port' | 'security' | 'username' | 'from_email'> & { password: string };
+
+export interface SmtpOverview {
+  mine: SmtpAccount | null;
+  has_fallback: boolean;
+  is_lab_admin: boolean;
+  /** Présent pour un administrateur du lab seulement. */
+  fallback?: SmtpAccount | null;
+}
+
+export interface MailApp {
+  app: string;
+  service_client: string;
+  frontend_client: string;
+  owner_uid: string;
+  enabled: boolean;
+  updated_at: string;
+  updated_by: string;
+}
+
 /** Corps d'erreur d'oauth-hub : `{detail, code}` + champs propres au code. */
 export interface HubError {
   detail?: string;
@@ -288,6 +329,35 @@ export class ApiService {
 
   getAiJob(app: string): Observable<AiJob> {
     return this.http.get<AiJob>(`${this.base}/api/ai/${encodeURIComponent(app)}/job`);
+  }
+
+  // ── Mon email ─────────────────────────────────────────────────────────────
+  getSmtp(): Observable<SmtpOverview> {
+    return this.http.get<SmtpOverview>(`${this.base}/api/smtp/`);
+  }
+
+  putSmtp(target: SmtpTarget, draft: SmtpDraft): Observable<SmtpAccount> {
+    return this.http.put<SmtpAccount>(`${this.base}/api/smtp/${target}`, draft);
+  }
+
+  deleteSmtp(target: SmtpTarget): Observable<void> {
+    return this.http.delete<void>(`${this.base}/api/smtp/${target}`);
+  }
+
+  testSmtp(target: SmtpTarget): Observable<{ sent: true; to: string }> {
+    return this.http.post<{ sent: true; to: string }>(`${this.base}/api/smtp/${target}test`, null);
+  }
+
+  listMailApps(): Observable<MailApp[]> {
+    return this.http.get<MailApp[]>(`${this.base}/api/smtp/apps/`);
+  }
+
+  putMailApp(app: string, body: Pick<MailApp, 'owner_uid'> & Partial<MailApp>): Observable<MailApp> {
+    return this.http.put<MailApp>(`${this.base}/api/smtp/apps/${encodeURIComponent(app)}/`, body);
+  }
+
+  deleteMailApp(app: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/api/smtp/apps/${encodeURIComponent(app)}/`);
   }
 
   // ── Mes connexions ────────────────────────────────────────────────────────

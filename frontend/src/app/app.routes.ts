@@ -12,6 +12,7 @@ export const routes: Routes = [
   { path: 'trusted-clients', component: TrustedClientsComponent },
   { path: 'keys',      component: KeysComponent },
   { path: 'ai',        component: AiComponent },
+  { path: 'email',     loadComponent: () => import('./pages/email/email.component').then(m => m.EmailComponent) },
   { path: 'profile',   component: ProfileComponent },
   { path: '**',      redirectTo: '' },
 ];
