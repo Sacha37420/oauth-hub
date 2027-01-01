@@ -550,6 +550,16 @@ class RetourTests(HubTestCase):
         self.retour(state=state, code='c')
         self.assertIsNone(Connection.objects.get().expires_at)
 
+    def test_expiration_demesuree_traitee_comme_non_expirant(self):
+        """Un `expires_in` au-delà de l'an 9999 lève OverflowError : traité comme
+        un jeton non expirant, jamais une erreur 500 au retour."""
+        state = self.depart()
+        self.fournisseur_ok(expires_in=10**12)
+        resp = self.retour(state=state, code='c')
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(query(resp['Location'])['connected'], 'forge')
+        self.assertIsNone(Connection.objects.get().expires_at)
+
     # ── Ce que l'échec de l'échange laisse voir ───────────────────────────────
     def test_l_echec_de_l_echange_ne_recopie_ni_url_ni_corps(self):
         """Le texte d'une exception `requests` porte l'URL demandée, et une page
